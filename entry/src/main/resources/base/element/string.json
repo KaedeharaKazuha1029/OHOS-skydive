@@ -1,0 +1,40 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Skydive Flash 端侧智能操作"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Skydive Flash 端侧智能操作"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Skydive OHOS"
+    },
+    {
+      "name": "internet_reason",
+      "value": "调用 DeepSeek Flash 模型进行界面决策"
+    },
+    {
+      "name": "network_reason",
+      "value": "读取本机网络接口以校验无线调试端点"
+    },
+    {
+      "name": "keep_running_reason",
+      "value": "任务执行期间在本机后台持续观察屏幕并执行操作"
+    },
+    {
+      "name": "location_reason",
+      "value": "局域网服务或长时任务在后台运行时，仅用模糊定位维持后台定位长时任务（不采集精确位置）"
+    },
+    {
+      "name": "microphone_reason",
+      "value": "语音输入时采集麦克风音频并离线识别为任务文字"
+    },
+    {
+      "name": "float_ball_reason",
+      "value": "语音输入期间显示系统闪控球，点按开始或结束语音输入"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "name": "libskydive_hdc.so",
+  "version": "1.0.0",
+  "description": "Embedded OpenHarmony HDC host for Skydive OHOS",
+  "types": "./index.d.ts"
+}

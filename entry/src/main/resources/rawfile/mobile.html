@@ -1,0 +1,1545 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="color-scheme" content="light">
+<meta name="referrer" content="no-referrer">
+<title>Skydive · 手机操作</title>
+<style>
+:root {
+  --blue:#3566f6; --blue-ink:#2856dd; --wash:#edf3ff; --ink:#1c2335; --text:#384154;
+  --muted:#717b91; --line:#e6eaf1; --gray:#f5f7fa; --green:#168566; --red:#c3444d;
+  --gutter:clamp(18px,4.7vw,60px); --max:760px; --side:254px;
+  font:15px/1.6 "Segoe UI",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--ink); background:white; -webkit-text-size-adjust:100%;
+}
+* {box-sizing:border-box}
+body,h1,h2,h3,p,ul,ol,pre {margin:0}
+body {height:100vh;height:100dvh;overflow:hidden}
+[hidden] {display:none!important}
+button,input,textarea {font:inherit;color:inherit;border:none;padding:0;background:none}
+input,textarea {outline:0;min-width:0}
+button {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;
+  cursor:pointer;touch-action:manipulation;border-radius:10px;-webkit-tap-highlight-color:transparent;
+  transition:background .15s,color .15s,box-shadow .15s;flex-shrink:0}
+button:disabled {opacity:.45;cursor:default}
+button:active:enabled {transform:translateY(1px)}
+:focus-visible,summary:focus-visible {outline:2px solid #7094ff;outline-offset:2px}
+svg {vertical-align:middle;width:20px;height:20px;stroke:currentColor;stroke-width:1.75;
+  stroke-linejoin:round;stroke-linecap:round;fill:none;flex:none;pointer-events:none}
+button svg {width:19px;height:19px}
+.mark,.scene {stroke:none;overflow:visible}
+.icon {width:36px;color:var(--muted)}
+.solid {color:white;background:var(--blue);padding:0 16px;font-weight:550}
+.soft,.danger {color:var(--blue-ink);background:var(--wash);padding:0 14px;font-size:14px;font-weight:550}
+.danger {color:var(--red);background:#fff2f2}
+.row,.brand,.nav,.head,.tools,.hgroup,.agent,.actions,.status,.step,.section-head {display:flex;align-items:center;gap:10px;min-width:0}
+.spread,.section-head {justify-content:space-between}
+.grow {flex:1;min-width:0}
+.ellipsis {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0}
+small,time,.muted {color:var(--muted);font-size:13px;font-weight:400}
+#app {position:fixed;inset:0;display:flex;height:100%;overflow:hidden}
+#sidebar {width:var(--side);flex:none;display:flex;flex-direction:column;gap:4px;background:#f6f8fc;
+  border-right:1px solid #edf0f6;padding:calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom))}
+.brand {gap:8px;font-size:22px;font-weight:700;letter-spacing:-.85px;padding:0 2px 0 8px;height:39px;flex:none;margin-bottom:20px}
+.brand .mark {width:33px;height:33px}
+.brand button {margin-left:auto}
+#new {height:44px;flex:none;justify-content:flex-start;gap:10px;font-weight:600;padding:0 14px;margin-bottom:9px;
+  box-shadow:0 3px 8px #355dfe18;border-radius:12px}
+.nav {height:43px;gap:12px;padding:0 13px;justify-content:flex-start;color:var(--text);width:100%;font-size:14px}
+.nav svg {color:#576278}
+.nav.current,#recents .current {color:var(--blue-ink);background:#e7eeff}
+.nav.current svg {color:inherit}
+kbd {font:12px "Segoe UI",sans-serif;letter-spacing:.4px;color:#818ba1}
+.nav kbd,.nav small {margin-left:auto}
+#recent {display:flex;justify-content:space-between;margin:18px 3px 5px;padding:0 9px;color:var(--muted);font-size:13px}
+#recent svg {width:16px}
+#recents {overflow:auto;flex:1;scrollbar-width:thin}
+#recents button {justify-content:flex-start;width:100%;padding:0 12px;font-size:14px;min-height:40px;color:#495268}
+#recents p {margin:3px 12px;color:#929bac;font-size:13px}
+#sideFoot {border-top:1px solid var(--line);padding-top:11px;margin:8px 0 0}
+#workspace {display:flex;flex-direction:column;flex:1;min-width:0;position:relative;padding-top:env(safe-area-inset-top)}
+.head {height:70px;flex:none;padding:0 26px 0 30px;gap:12px;z-index:1}
+.head h1 {font-size:17px;font-weight:600;letter-spacing:-.35px}
+#signal {font-size:13px;color:#58647a;padding:0 10px;border-radius:18px;gap:7px}
+.dot {width:7px;height:7px;flex:none;border-radius:50%;background:currentColor}
+#signal .dot {background:#e7a04d;box-shadow:0 0 0 3px #fcf2e5}
+#signal[data-live=yes] .dot {background:#24b47e;box-shadow:0 0 0 3px #e4f8f0}
+.head .icon {color:#57647a}
+#menu {display:none}
+#newMobile,#shade {display:none}
+#offline {display:flex;align-items:center;justify-content:center;gap:8px;padding:4px 14px;background:#fff7eb;color:#8b570b;font-size:13px}
+#retry {font-weight:600;white-space:nowrap}
+#feed {flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#d9deea transparent;outline:none;display:flex;flex-direction:column}
+.wrap {width:min(var(--max),100% - var(--gutter) * 2);margin-inline:auto;flex:none}
+#home {margin-block:auto;padding:18px 0 clamp(34px,9vh,96px);text-align:center}
+.scene {width:242px;height:auto;display:block;margin:0 auto 16px}
+#home h2 {font-size:clamp(28px,2.6vw,35px);line-height:1.45;font-weight:650;letter-spacing:-.8px;margin-bottom:28px}
+#dock {flex:none;padding-bottom:10px;background:white}
+#editor {position:relative}
+#engines {display:flex;align-items:center;justify-content:center;gap:4px;padding:4px;margin:0 auto 12px;
+  width:min(100%,348px);background:#f1f4fa;border-radius:15px}
+#engines button {flex:1;min-width:0;gap:6px;font-size:14px;font-weight:550;color:#53637d;border-radius:12px}
+#engines button[aria-pressed=true] {background:white;color:var(--blue-ink);box-shadow:0 1px 5px #2634641c;opacity:1}
+#engines button[aria-pressed=true]::before {content:"";background:var(--blue);width:7px;height:7px;border-radius:50%}
+#engineHint {color:#56657c;text-align:center;font-size:13px;line-height:1.6;margin:-4px auto 12px;text-wrap:pretty}
+#approval {border:1px solid #f2d39d;background:#fffaf1;border-radius:15px;padding:12px 16px;margin:0 auto 12px;
+  text-align:left;overflow-wrap:anywhere;font-size:14px}
+#approval p {white-space:pre-wrap;color:#5a4d3e}
+#approval .actions {justify-content:flex-end;margin-top:10px}
+#approvalBody {max-height:20dvh;overflow:auto}
+#dock:has(#approval:not([hidden])) {max-height:calc(100dvh - 105px);overflow-y:auto}
+#compose {position:relative;display:flex;flex-direction:column;gap:12px;border:1px solid #dce2ee;border-radius:24px;
+  background:white;box-shadow:0 5px 22px #2634640a,0 1px 4px #26346405;padding:17px 16px 13px;text-align:left;
+  transition:box-shadow .2s,border-color .2s}
+#home #compose {padding:21px 18px 16px;gap:18px;box-shadow:0 9px 34px #2647850d,0 2px 7px #28438908}
+#compose:focus-within,#home #compose:focus-within {border-color:#9cb7ff;box-shadow:0 5px 24px #2b5eee12,0 0 0 3px #f0f5ff}
+#message {display:block;resize:none;width:100%;font-size:16px;line-height:1.6;min-height:32px;max-height:min(184px,24dvh);
+  outline:none;padding:0 5px;scrollbar-width:thin}
+#home #message {min-height:56px;font-size:17px}
+::placeholder {color:#939caf;opacity:1}
+.tools {gap:9px;flex-wrap:wrap}
+#picker,#quickNote,#desktopOnly,#modeLabel {font-size:14px;padding:0 12px;border-radius:20px;gap:7px;min-height:36px;color:var(--blue-ink);background:#eef4ff;font-weight:500}
+.tools svg {width:17px;height:17px}
+#picker svg:last-child {width:14px}
+#modeLabel {display:inline-flex;align-items:center}
+#quickNote,#desktopOnly[aria-checked=false] {color:#505f78;background:#fff;border:1px solid #e2e8f2}
+#desktopOnly::after {content:"";margin-left:2px;background:radial-gradient(circle at 8px 50%,white 5px,transparent 5.6px),#b7c1d4;
+  width:26px;height:16px;border-radius:12px}
+#desktopOnly[aria-checked=true]::after {background:radial-gradient(circle at 18px 50%,white 5px,transparent 5.6px),var(--blue)}
+#send {margin-left:auto;min-width:40px;height:40px;border-radius:21px;color:#fff;background:var(--blue);font-size:14px;font-weight:550}
+#send.withText {padding:0 17px;gap:6px}
+#send:not(.withText) svg {stroke-width:2.3;width:23px;height:23px}
+#send:disabled {background:#91aefb;opacity:1}
+#limit {font-size:12px;color:var(--muted);margin-left:auto}
+#limit.over {color:var(--red)}
+#ideas {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:22px auto 0}
+#ideas button {justify-content:flex-start;gap:10px;text-align:left;border:1px solid #e5e9f1;border-radius:15px;
+  min-height:64px;font-size:14px;padding:10px 12px;color:#33405b}
+#ideas svg {width:34px;height:34px;padding:7px;border-radius:10px;color:#4379ed;background:#ecf3ff}
+#ideas button:nth-child(2) svg {color:#cb8419;background:#fff5e3}
+#ideas button:nth-child(3) svg {color:#199676;background:#e6f8f2}
+#ideas button:nth-child(4) svg {color:#8854db;background:#f3edff}
+#ideas small {display:block;font-size:12px;line-height:1.5;margin-top:1px}
+#ideas.compact {display:flex;justify-content:center;flex-wrap:wrap}
+#ideas.compact button {min-height:44px}
+#tip {font-size:12px;color:#838da1;text-align:center;flex:none;padding:2px 12px calc(15px + env(safe-area-inset-bottom))}
+#notice {position:absolute;top:calc(60px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:3;
+  background:#24304a;color:white;width:max-content;max-width:92%;box-shadow:0 4px 20px #16265015;
+  padding:9px 15px;border-radius:12px;font-size:14px;overflow-wrap:anywhere;text-align:left}
+#notice.problem {background:#9b353a}
+#control {display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 4px 10px}
+#control .actions {gap:6px}
+#control button {min-height:34px}
+#control svg {width:15px}
+#phase {font-weight:550;font-size:14px;color:var(--blue-ink)}
+[data-tone=hold] #phase,.hold {color:#aa680e}
+[data-tone=bad] #phase,.bad {color:var(--red)}
+#jump {position:absolute;bottom:calc(100% + 18px);left:calc(50% - 19px);background:white;border:1px solid var(--line);box-shadow:0 2px 10px #26346412;border-radius:50%}
+#jump svg {transform:rotate(180deg)}
+#messages {list-style:none;padding:14px 0 4px;overflow-anchor:none}
+.turn {margin-bottom:32px;overflow-wrap:anywhere}
+.mine {margin:0 0 26px auto;width:fit-content;max-width:85%;white-space:pre-wrap;
+  background:#ecf2ff;border-radius:20px 20px 5px 20px;padding:12px 18px;line-height:1.72;font-size:16px}
+.mine small {display:block;color:#4d6cbe;font-weight:550;font-size:12px;margin-bottom:3px}
+.agent {font-weight:650;gap:9px;line-height:30px;margin-bottom:9px}
+.agent .mark {width:27px;height:27px}
+.reply {padding-left:36px;min-width:0}
+.status {color:var(--muted);font-size:14px;gap:8px}
+.status.ok {color:var(--green)}
+.status.bad {color:var(--red)}
+.status.hold {color:#ab670c}
+.spinner {width:15px;height:15px;border-radius:50%;border:2px solid #d9e3ff;border-top-color:var(--blue);animation:spin .85s linear infinite;flex:none}
+@keyframes spin {to {transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spinner{animation:none}*{transition:none!important}}
+.trace {font-size:14px;color:#596880;margin:3px 0 12px}
+.trace.live,.assistance {border:1px solid #e0e8f5;background:#fbfcff;border-radius:16px;padding:13px 16px;max-width:580px}
+.trace.live summary,.trace.live.status {color:var(--ink);font-size:15px;font-weight:550}
+.trace.live summary {width:100%}
+.trace.live small {font-size:13px;font-weight:400;margin-left:auto;white-space:nowrap}
+.trace.live .caret {margin-left:auto}
+.trace.live small+.caret {margin-left:0}
+.trace.live .steps {background:none;padding:4px 0 0;margin:8px 0 0;max-height:238px;
+  border:none;border-top:1px solid var(--line);border-radius:0;max-width:none}
+.assistance {margin:8px 0;font-size:14px;color:var(--text)}
+.assistance .row {flex-wrap:wrap}
+.assistance .status {font-size:13px}
+.assistance p {margin-top:6px;white-space:pre-wrap}
+.assistance button {margin-left:auto;min-height:34px;font-size:13px}
+.preview {margin:10px 0 12px;max-width:580px}
+.preview img {display:block;width:100%;max-height:38vh;object-fit:contain;background:var(--gray);border-radius:13px}
+.preview figcaption {font-size:12px;color:var(--muted);margin-top:4px}
+.trace summary {display:flex;align-items:center;gap:8px;width:fit-content;max-width:100%;cursor:pointer;padding:4px 0;list-style:none}
+summary::-webkit-details-marker {display:none}
+.trace summary svg {width:16px;height:16px}
+.trace[open] summary .caret {transform:rotate(180deg)}
+.steps {background:#f8faff;border:1px solid #e9eef7;border-radius:15px;margin:10px 0 12px;padding:7px 15px;
+  max-width:540px;max-height:290px;overflow:auto;scrollbar-width:thin}
+.step {padding:9px 0;gap:10px;font-size:14px;line-height:1.6;color:#414f68}
+.step+.step {border-top:1px solid #e8edf7}
+.step svg {width:16px;height:16px;color:#7384a0}
+.step .ok {color:#279877}
+.step .bad {color:var(--red)}
+.step small {margin-left:auto;white-space:nowrap;font-size:12px}
+.step.metric {font-size:12px;color:var(--muted)}
+.result,.record-body {font-size:16px;line-height:1.85;overflow-wrap:anywhere;min-width:0}
+.result {margin:8px 0}
+.result p,.record-body {white-space:pre-wrap}
+.result > *+* {margin-top:12px}
+.result h3 {font-size:18px;line-height:1.6}
+.result ul,.result ol {padding-left:1.5em}
+.result li+li {margin-top:5px}
+.result code {background:#eff2f8;font: .9em/1.6 Consolas,monospace;padding:2px 5px;border-radius:5px;white-space:pre-wrap}
+.code,.table {overflow:auto;scrollbar-width:thin;border:1px solid var(--line);border-radius:13px;font-size:14px}
+.code {background:#f7f9fc}
+.code .row {padding:3px 12px 3px 16px;color:#737e95;font-size:13px;border-bottom:1px solid var(--line)}
+.code pre {padding:14px 16px;font:14px/1.65 Consolas,monospace;overflow:auto}
+table {width:100%;border-collapse:collapse;text-align:left}
+td,th {padding:8px 12px;min-width:85px;vertical-align:top}
+th {background:#f6f8fc}
+tr+tr {border-top:1px solid var(--line)}
+.actions {gap:5px;flex-wrap:wrap}
+.actions .icon {width:34px;min-height:34px}
+.actions .icon svg {width:17px}
+#library {padding:24px 0}
+.section-head {margin-bottom:20px}
+.section-head h2 {font-size:24px}
+#search {border:1px solid #dce3ef;border-radius:14px;padding:10px 14px;display:flex;align-items:center;gap:10px;margin-bottom:24px;color:var(--muted)}
+#query {width:100%;font-size:16px;color:var(--ink);outline:none}
+#search:focus-within {border-color:#87a4ff}
+.record {padding:20px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.record h3 {font-size:16px;font-weight:600;white-space:pre-wrap;margin:10px 0}
+.record .actions {margin-top:12px}
+.record .result {color:var(--text);font-size:15px}
+.record .status {font-size:13px}
+.record .status time {margin-left:auto}
+.record .trace {margin-top:14px}
+.note-line {padding:10px 0;white-space:pre-wrap}
+#blank {margin:13vh auto 0;text-align:center}
+#blank svg {width:40px;height:40px;color:#86a4ed;stroke-width:1.35}
+#blank h3 {font-size:18px;margin:12px 0 5px}
+#blank p {color:var(--muted);font-size:14px}
+.turns {margin:8px 0 10px;max-width:640px}
+.turn-step {border:1px solid #e0e8f5;background:#fbfcff;border-radius:12px;margin-top:6px;overflow:hidden}
+.turn-step > summary {display:flex;align-items:center;gap:8px;padding:8px 12px;cursor:pointer;list-style:none;font-size:14px;color:var(--ink);min-width:0}
+.turn-step > summary::-webkit-details-marker {display:none}
+.turn-step > summary::after {content:"展开";margin-left:auto;font-size:12px;color:#7f8ca5;flex:none}
+.turn-step[open] > summary::after {content:"收起"}
+.turn-step .turn-no {color:var(--muted);font-size:12px;flex:none}
+.turn-step .turn-kind {font-size:11px;color:var(--blue-ink);background:var(--wash);border-radius:8px;padding:1px 6px;flex:none}
+.turn-step .turn-action {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.turn-step .turn-ok {color:var(--green);font-size:12px;flex:none}
+.turn-step .turn-bad {color:var(--red);font-size:12px;flex:none}
+.turn-step > summary small {flex:none;font-size:12px}
+.turn-detail {padding:2px 12px 10px;border-top:1px solid var(--line);font-size:13px;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}
+.turn-detail p {padding-top:6px}
+.history-chat {margin:10px 0 4px}
+.history-chat .mine {margin:0 0 14px auto;font-size:15px}
+.history-chat .agent {margin-top:14px}
+.history-chat .reply {padding-left:0}
+.history-chat .result {font-size:15px}
+dialog {padding:16px;max-height:calc(100dvh - 32px);width:min(410px,94vw);border:none;border-radius:22px;
+  color:inherit;background:white;box-shadow:0 18px 80px #15244426}
+dialog::backdrop,#shade {background:#15244138}
+dialog header {padding:0 0 10px 10px}
+dialog h2 {font-size:17px}
+#options button {justify-content:flex-start;gap:14px;padding:12px;width:100%;text-align:left}
+#options button[aria-pressed=true] {background:var(--wash);color:var(--blue-ink)}
+#options button svg:last-child:not(:first-child) {margin-left:auto}
+#options small {display:block;font-size:12px;margin-top:2px}
+#info {padding:0 11px 10px;font-size:14px;line-height:1.8;color:var(--text)}
+#info h3 {font-size:15px;margin:13px 0 4px;color:var(--ink)}
+#info .actions {margin-top:20px;justify-content:flex-end}
+#info button {min-height:40px}
+@media(hover:hover) {
+  button:enabled:hover,#ideas button:hover,#quickNote:hover {color:var(--blue-ink);background:#eef3ff}
+  #sidebar button:enabled:not(.solid):hover {background:#e9eef7}
+  .solid:enabled:hover,#send:enabled:hover {background:#2656e2;color:white}
+  .danger:enabled:hover {background:#ffe5e6;color:var(--red)}
+  #ideas button:hover {border-color:#cfddff}
+  summary:hover {color:var(--blue-ink)}
+}
+@media(min-width:841px) {
+  .collapsed #sidebar {display:none}
+  .collapsed #menu {display:flex}
+}
+@media(max-width:840px) {
+  #sidebar {position:absolute;z-index:6;inset:0 auto 0 0;width:min(310px,87vw);display:none;padding-inline:16px}
+  .drawer #sidebar,.drawer #shade {display:flex}
+  #shade {position:absolute;z-index:5;inset:0;border-radius:0}
+  #menu,#newMobile {display:flex}
+  .nav {height:46px;font-size:15px}
+  .nav kbd {display:none}
+  #recents button {min-height:43px}
+  .head {height:60px;padding:0 14px;gap:6px}
+  .head h1 {font-size:16px}
+  .icon {min-height:40px;width:40px}
+  .head svg {width:21px;height:21px}
+  #home {padding-bottom:8vh}
+}
+@media(max-width:600px) {
+  #picker:not([hidden])~#quickNote:has(~#send.withText) {display:none}
+  .tools:has(#desktopOnly:not([hidden])) #picker :is(#intentIcon,#selected) {display:none}
+  .tools:has(#desktopOnly:not([hidden])) #picker {width:36px}
+  :root {--gutter:16px}
+  .head {padding:0 8px;gap:2px}
+  .head h1 {margin-left:5px;font-size:17px}
+  #signal {font-size:12px;gap:6px;padding:0 8px}
+  #signal .dot {width:6px;height:6px}
+  #home {padding:18px 0 9dvh}
+  #home h2 {font-size:25px;margin-bottom:24px}
+  .scene {width:195px;margin-bottom:13px}
+  #home #compose,#compose {border-radius:21px;padding:15px 12px 11px;gap:10px}
+  #home #message,#message {font-size:16px}
+  #ideas {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:18px}
+  #ideas button {padding:10px;min-height:62px;gap:9px}
+  .tools {gap:7px}
+  #quickNote,#picker,#desktopOnly,#modeLabel {font-size:13px;padding:0 10px;min-height:36px;gap:5px}
+  #send.withText {padding:0 12px;gap:5px}
+  #send {height:38px;min-width:38px}
+  #limit:not([hidden])+#send.withText {padding:0;min-width:38px}
+  #limit:not([hidden])+#send.withText span {display:none}
+  #limit:not([hidden])+#send.withText svg {display:block}
+  .trace.live,.assistance {padding:12px}
+  #tip {font-size:11px;padding-bottom:calc(11px + env(safe-area-inset-bottom))}
+  #dock {padding-bottom:7px}
+  #messages {padding-top:10px}
+  .mine {padding:10px 15px;max-width:91%;margin-bottom:21px}
+  .reply {padding-left:0}
+  .turn {margin-bottom:22px}
+  .agent {margin-bottom:7px}
+  .result {line-height:1.78}
+  #control {margin:0 0 8px}
+  #control button {padding:0 10px;font-size:13px;min-height:38px;gap:5px}
+  #mode {display:none}
+  #library {padding-top:12px}
+  .section-head h2 {font-size:21px}
+  dialog {margin:auto auto 0;border-radius:22px 22px 0 0;width:100%;max-width:100%;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+}
+@media(max-width:389px) {
+  #quickNote span {display:none}
+  #quickNote {width:36px}
+}
+@media(max-width:370px) {
+  #engines button {font-size:13px;gap:4px}
+  #signal[data-live=yes] span:last-child,#control svg,#send.withText svg {display:none}
+  #ideas button {gap:7px;padding:8px;font-size:13px}
+  #ideas svg {width:28px;height:28px;padding:5px}
+  #ideas small {font-size:11px}
+  #picker {font-size:12px}
+  #picker,#quickNote,#desktopOnly {padding-inline:8px}
+  #home h2 {font-size:23px}
+}
+@media(max-height:610px) {
+  #home {padding-block:10px 25px}
+  .scene {width:130px;margin-bottom:5px}
+  #home h2 {font-size:23px;margin-bottom:16px}
+  .head {height:47px}
+  #ideas {margin-top:12px}
+  #ideas button {min-height:42px;padding-block:5px}
+  #ideas small {display:none}
+  #tip {display:none}
+  #dock {padding-bottom:calc(6px + env(safe-area-inset-bottom))}
+  #compose,#home #compose {padding:10px 12px 7px;gap:5px}
+}
+@media(max-height:465px) {
+  #engines {padding:2px;margin-bottom:6px}
+  #engineHint {margin:0 auto 5px;font-size:12px}
+  #approval {padding:7px 10px;margin-bottom:6px}
+  #home h2,.scene,#ideas {display:none}
+  #home {padding:8px 0}
+  #message,#home #message {min-height:28px;max-height:19dvh}
+  #control {margin-bottom:2px}
+  #sidebar {overflow:auto}
+  #recents {min-height:72px}
+}
+</style>
+</head>
+
+<body>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0">
+<defs>
+  <linearGradient id="wing" x1="0" y1=".8" x2="1" y2=".1">
+    <stop stop-color="#3486ff"/><stop offset=".74" stop-color="#69bdff"/><stop offset="1" stop-color="#a7e5ff"/>
+  </linearGradient>
+  <linearGradient id="fold" x1=".12" y1=".9" x2=".95" y2=".1">
+    <stop stop-color="#203bba"/><stop offset=".5" stop-color="#285ae6"/><stop offset="1" stop-color="#68b0ff"/>
+  </linearGradient>
+  <linearGradient id="front" x1=".75" y1="0" x2=".36" y2="1">
+    <stop stop-color="#6dcaff"/><stop offset=".52" stop-color="#3780ff"/><stop offset="1" stop-color="#2450f4"/>
+  </linearGradient>
+  <radialGradient id="air"><stop stop-color="#c7deff" stop-opacity=".9"/><stop offset="1" stop-color="#edf5ff" stop-opacity="0"/></radialGradient>
+  <radialGradient id="shadow"><stop stop-color="#84adff" stop-opacity=".32"/><stop offset="1" stop-color="#bed5ff" stop-opacity="0"/></radialGradient>
+  <symbol id="plane" viewBox="0 0 104 92">
+    <path fill="url(#wing)" d="M2 34 Q.2 32 5 31 L100 3 36 50Z"/>
+    <path fill="url(#fold)" d="M36 50 100 3 45 83 Q43 87 42 82Z"/>
+    <path fill="#1936b1" d="M43 84 51 57 69 63Z"/>
+    <path fill="url(#front)" d="M49 57 100 3 79 76 Q78 80 75 78Z"/>
+    <path fill="white" opacity=".72" d="M49 57 100 3 51 58Z"/>
+  </symbol>
+  <symbol id="star" viewBox="0 0 20 20"><path fill="currentColor" d="M10 0Q11.5 8.5 20 10Q11.5 11.5 10 20Q8.5 11.5 0 10Q8.5 8.5 10 0"/></symbol>
+</defs>
+</svg>
+<div id="app">
+  <button id="shade" aria-label="收起侧栏" tabindex="-1"></button>
+  <aside id="sidebar" aria-label="任务导航">
+    <div class="brand"><svg class="mark" aria-hidden="true"><use href="#plane"/></svg>Skydive
+      <button id="collapse" class="icon" data-icon="panel" title="收起侧栏" aria-label="收起侧栏"></button>
+    </div>
+    <button class="solid" id="new" data-icon="plus">新建任务</button>
+    <button class="nav current" id="desktopNav" data-page="task" data-icon="desktop"><span id="navLabel">手机操作</span><small id="navStatus"></small></button>
+    <button class="nav" data-page="history" data-icon="search">搜索任务<kbd>Ctrl K</kbd></button>
+    <button class="nav" data-page="notes" data-icon="note">任务笔记</button>
+    <button id="recent" data-page="history">最近任务<svg data-icon="right"></svg></button>
+    <div id="recents"></div>
+    <div id="sideFoot">
+      <button class="nav" id="ink" data-icon="eraser">清除标注</button>
+      <button class="nav" id="help" data-icon="help">使用帮助</button>
+    </div>
+  </aside>
+  <main id="workspace">
+    <header class="head">
+      <button id="menu" class="icon" data-icon="menu" aria-label="展开侧栏" aria-controls="sidebar"></button>
+      <h1 class="ellipsis grow" id="title">手机操作</h1>
+      <button id="signal" aria-haspopup="dialog"><span class="dot"></span><span id="linkText" role="status">正在连接</span></button>
+      <button id="newMobile" class="icon" data-icon="edit" aria-label="新建任务"></button>
+      <button id="more" class="icon" data-icon="more" aria-label="更多操作" title="更多操作" aria-haspopup="dialog"></button>
+    </header>
+    <div id="offline" hidden><span id="reason"></span><button id="retry">立即重连</button></div>
+    <div id="notice" role="status" hidden></div>
+    <div id="feed" tabindex="0" role="region" aria-label="对话与任务">
+      <section id="home" class="wrap">
+        <svg class="scene" viewBox="0 0 260 142" aria-hidden="true">
+          <defs>
+            <linearGradient id="bezel" x1=".1" y1="0" x2=".85" y2="1">
+              <stop stop-color="#a7ceff"/><stop offset=".75" stop-color="#588bfa"/><stop offset="1" stop-color="#416ee2"/>
+            </linearGradient>
+            <linearGradient id="glass" x2=".45" y2="1">
+              <stop stop-color="#f4faff"/><stop offset="1" stop-color="#d4e7ff"/>
+            </linearGradient>
+          </defs>
+          <ellipse cx="130" cy="68" rx="132" ry="91" fill="url(#air)"/>
+          <ellipse cx="130" cy="126" rx="98" ry="12" fill="url(#shadow)"/>
+          <path d="M117 97h26l4 24h-34Z" fill="url(#bezel)"/>
+          <rect x="98" y="119" width="64" height="6" rx="3" fill="#7ba7fa"/>
+          <rect x="61" y="19" width="138" height="87" rx="12" fill="url(#bezel)"/>
+          <rect x="65" y="23" width="130" height="76" rx="9" fill="url(#glass)"/>
+          <path d="M65 82Q89 51 122 76T195 53v37q0 9-9 9H74q-9 0-9-9Z" fill="#c1dafe"/>
+          <path d="M66 93Q130 96 150 75T195 67v23q0 9-9 9H74q-7 0-8-6Z" fill="#9bc3ff"/>
+          <rect x="76" y="33" width="62" height="47" rx="6" fill="#598af7" opacity=".18"/>
+          <rect x="73" y="30" width="62" height="47" rx="6" fill="#fff"/>
+          <path d="M73 36q0-6 6-6h50q6 0 6 6v5H73Z" fill="#86b6ff"/>
+          <path d="M80 35.5h.1m5 0h.1m5 0h.1" stroke="white" stroke-width="2.5"/>
+          <rect x="81" y="48" width="14" height="20" rx="3" fill="#c5deff"/>
+          <path d="M102 51h24m-24 7h19m-19 7h12" stroke="#c1d9ff" stroke-width="3"/>
+          <use href="#plane" x="141" y="7" width="64" height="56" transform="rotate(-8 173 35)"/>
+          <path d="M137 70 185 87 165 93 181 110 171 119 155 101 148 119Z" stroke="white" stroke-width="3.5" fill="url(#front)"/>
+          <path d="M134 60v-7m-8 12-7-5m5 14-8 2" stroke="#4882f8" stroke-width="2.8"/>
+          <use href="#star" x="31" y="42" width="18" height="18" color="#6da6ff"/>
+          <use href="#star" x="212" y="63" width="15" height="15" color="#4785f7"/>
+          <circle cx="48" cy="86" r="3.6" fill="#a9caff"/><circle cx="218" cy="35" r="2.6" fill="#97bfff"/>
+        </svg>
+        <h2 id="greeting">想让我在手机上做什么？</h2>
+        <div id="editor">
+          <button id="jump" class="icon" data-icon="up" aria-label="回到最新消息" hidden></button>
+          <section id="approval" hidden aria-labelledby="approvalTitle">
+            <div id="approvalBody" aria-live="polite">
+              <strong id="approvalTitle"></strong>
+              <p id="approvalDetail"></p>
+            </div>
+            <div class="actions" id="decisions"></div>
+          </section>
+          <div id="control" hidden>
+            <div class="row"><span id="phase" role="status"></span><small id="mode"></small></div>
+            <div class="actions">
+              <button class="soft" id="pause" data-icon="pause">暂停</button>
+              <button class="soft" id="resume" data-icon="play">继续</button>
+              <button class="danger" id="stop" data-icon="stop">停止</button>
+            </div>
+          </div>
+          <div id="engines" role="group" aria-label="任务模型">
+            <button id="flash" aria-pressed="true">DeepSeek Flash</button>
+            <button id="skydive" aria-pressed="false" disabled>官方 Skydive</button>
+          </div>
+          <p id="engineHint" hidden role="status"></p>
+          <form id="compose" autocomplete="off">
+            <textarea id="message" rows="1" aria-label="任务指令" placeholder="例如，打开下载文件夹，找出今天的 PDF" enterkeyhint="send"></textarea>
+            <div class="tools">
+              <button type="button" id="desktopOnly" role="switch" aria-checked="false" data-icon="desktop" title="开启后只通过手机界面操作">仅操作手机</button>
+              <span id="modeLabel" hidden><svg data-icon="scan"></svg><span id="modeText"></span></span>
+              <button type="button" id="picker" aria-haspopup="dialog" hidden>
+                <svg id="intentIcon" data-icon="plus"></svg><span id="selected"></span><svg data-icon="down"></svg>
+              </button>
+              <button type="button" id="quickNote" data-icon="note" title="记笔记" aria-label="记笔记"><span>记笔记</span></button>
+              <small id="limit" hidden></small>
+              <button class="withText" id="send" disabled aria-label="开始执行"><svg id="sendIcon" data-icon="play"></svg><span id="sendLabel">开始执行</span></button>
+            </div>
+          </form>
+        </div>
+        <div id="ideas" aria-label="手机任务示例"></div>
+      </section>
+      <ol class="wrap" id="messages" aria-label="任务对话" hidden></ol>
+      <section id="library" class="wrap" hidden>
+        <div class="section-head">
+          <div class="row"><button id="back" class="icon" data-icon="back" aria-label="返回对话"></button><h2 id="libraryTitle"></h2></div>
+          <button id="returnTask" class="soft">当前任务</button>
+        </div>
+        <label id="search"><svg data-icon="search"></svg><input type="search" id="query" aria-label="搜索历史任务" placeholder="搜索任务和结果"></label>
+        <div id="lead" class="muted"></div>
+        <div id="blank" hidden><svg id="blankIcon"></svg><h3 id="blankTitle"></h3><p id="blankText"></p></div>
+        <div id="cards"></div>
+      </section>
+    </div>
+    <div id="dock" class="wrap" hidden></div>
+    <footer id="tip">Skydive 会操作你的手机，必要时可在后台协助。</footer>
+  </main>
+</div>
+<dialog id="sheet" aria-labelledby="sheetTitle">
+  <header class="row spread"><h2 id="sheetTitle"></h2><button id="close" class="icon" data-icon="close" aria-label="关闭"></button></header>
+  <div id="options"></div>
+  <div id="info"></div>
+</dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const paths = {
+  plus:'M12 5v14M5 12h14', panel:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16',
+  menu:'M3 6h18M3 12h15M3 18h10', close:'M6 6l12 12M18 6 6 18', back:'M20 12H4m7-7-7 7 7 7',
+  search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2 5.4 5 5',
+  layers:'M2 7l10-5 10 5-10 5Z M2 12l10 5 10-5M2 17l10 5 10-5',
+  note:'M6 3h12q2 0 2 2v10l-6 6H6q-2 0-2-2V5q0-2 2-2ZM14 21v-4q0-2 2-2h4M8 8h8M8 12h4',
+  edit:'M13 4H6Q3 4 3 7v11q0 3 3 3h11q3 0 3-3v-6M9 15l1-4 9-9 3 3-9 9Z',
+  eraser:'M3 13 14 2l8 8-11 11H8l-5-5q-1.5-1.5 0-3Zm4-4 8 8M10 21h11',
+  help:'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM9 9a3 3 0 1 1 4 2.8q-1 .4-1 2M12 17h.01',
+  more:'M5 12h.01M12 12h.01M19 12h.01',right:'M9 6l6 6-6 6',down:'M6 9l6 6 6-6',up:'M5 11l7-7 7 7M12 5v15',
+  scan:'M3 9V6q0-3 3-3h3m6 0h3q3 0 3 3v3M3 15v3q0 3 3 3h3m6 0h3q3 0 3-3v-3M3 12h18',
+  folder:'M2 7Q2 4 5 4h5l2 3h7q3 0 3 3v7q0 3-3 3H5q-3 0-3-3ZM2 10h20',
+  chart:'M3 4v14q0 2 2 2h16M8 15v-5m5 5V4m5 11V8',
+  desktop:'M5 4h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM12 17v4M8 21h8',
+  clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l4 2',
+  pause:'M8 5v14M16 5v14',play:'M6 4v16l13-8Z',stop:'M5 5h14v14H5Z',
+  check:'M4 12l5 5L20 6',copy:'M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2ZM15 5q0-2-2-2H5Q3 3 3 5v8q0 2 2 2',
+  steps:'M4 6h.01M9 6h11M4 12h.01M9 12h8M4 18h.01M9 18h11',
+  pointer:'M3 3l7 18 3-8 8-3Z',
+  mouse:'M5 9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0ZM12 6v4',
+  keyboard:'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM6 9h.2M10 9h.2M14 9h.2M18 9h.2M6 12h.2M10 12h.2M14 12h.2M18 12h.2M9 15h6',
+  arrow:'M4 5v6q0 3 3 3h13m-5-5 5 5-5 5', reject:'M18 6 6 18M6 6l12 12'
+};
+function glyph(name, target) {
+  const svg = tag => document.createElementNS('http://www.w3.org/2000/svg',tag);
+  const el = target || svg('svg');
+  el.setAttribute('aria-hidden','true');
+  el.setAttribute('viewBox','0 0 24 24');
+  const path = svg('path');
+  path.setAttribute('d',paths[name]);
+  if (name==='more') path.setAttribute('stroke-width','3.5');
+  if (['pause','stop','play'].includes(name)) path.setAttribute('fill','currentColor');
+  if (name==='pause') path.setAttribute('stroke-width','3.2');
+  el.replaceChildren(path);
+  return el;
+}
+document.querySelectorAll('[data-icon]').forEach(el=>{
+  if (el.localName==='svg') glyph(el.dataset.icon,el);
+  else el.prepend(glyph(el.dataset.icon));
+});
+function node(tag, cls, text) {
+  const el = document.createElement(tag);
+  if (cls) el.className=cls;
+  if (text!=null) el.textContent=text;
+  return el;
+}
+function button(label,icon,cls,click) {
+  const el=node('button',cls,cls==='icon'?'':label);
+  if (cls==='icon') {el.title=label;el.setAttribute('aria-label',label)}
+  if (icon) el.prepend(glyph(icon));
+  el.onclick=click;
+  return el;
+}
+
+const labels = {
+  Idle:'已停止', Running:'执行中', Paused:'已暂停', TakenOver:'手动接管',
+  Waiting:'等待回复', Stopping:'正在停止', Completed:'已完成', Failed:'执行失败'
+};
+const modes={Desktop:'手机操作',Preview:'屏幕指导',Track:'实时定位'};
+const textOf=value=>typeof value==='string'?value:'';
+const list=value=>Array.isArray(value)?value:[];
+const lengthOf=s=>Array.from(s).length;
+const active=()=>['Running','Paused','TakenOver','Waiting','Stopping'].includes(state?.phase);
+const ongoing=job=>job.state==='运行中';
+const editor=$('message'), feed=$('feed'), sheet=$('sheet');
+let state=null, page='task', intent='start', online=false, posting=false, composing=false;
+let turns=[], foreground=null, draftNew=false, pending=null;
+let noticeTimer=0, follow=true;
+const drafts={task:'',note:''};
+const delegatedIds=new Map();
+let desktopOnly=false;
+let newEngine='flash';
+const engineName=e=>e==='skydive'?'官方 Skydive':'DeepSeek Flash';
+const currentEngine=()=>state?.engine==='skydive'?'skydive':'flash';
+const selectedEngine=()=>intent==='start' || draftNew ? newEngine : currentEngine();
+function skydiveBlocked() {
+  if (desktopMode()!=='Desktop') return '手机端不支持官方 Skydive。';
+  if (!state?.skydive_available) return '手机端仅支持 DeepSeek Flash。';
+  return '';
+}
+function engineControls() {
+  const selected=selectedEngine(), locked=active() || posting || !online;
+  const reason=skydiveBlocked();
+  $('engines').hidden=page!=='task';
+  for (const name of ['flash','skydive']) {
+    const option=$(name);
+    option.setAttribute('aria-pressed',String(selected===name));
+    option.disabled=locked || (name==='skydive' && !!reason);
+    option.title=name==='skydive' && reason ? reason : active()?'任务结束后可切换模型':'使用'+engineName(name)+'开始新任务';
+  }
+  const hint=selected==='skydive'?
+    '任务由手机上的 DeepSeek Flash 执行。':
+    online && !active()?reason:'';
+  $('engineHint').hidden=page!=='task' || !hint;
+  if ($('engineHint').textContent!==hint) $('engineHint').textContent=hint;
+}
+function selectEngine(name) {
+  if ($(name).disabled) return;
+  newEngine=name;
+  if (intent!=='start') {
+    saveDraft();
+    intent='start';
+    updateEditor();
+  } else controls();
+  if (!$('messages').childElementCount) $('engines').scrollIntoView({block:'nearest'});
+}
+function confirmation() {
+  const c=state?.skydive_confirm;
+  return currentEngine()==='skydive' && textOf(c?.id) && textOf(c.title)?c:null;
+}
+function renderApproval() {
+  const c=confirmation(), box=$('approval');
+  box.hidden=page!=='task' || !c;
+  if (!c) {
+    $('decisions').replaceChildren();
+    delete box.dataset.id;
+    return;
+  }
+  if (box.dataset.id===c.id && $('approvalTitle').textContent===c.title &&
+      $('approvalDetail').textContent===textOf(c.detail)) return;
+  box.dataset.id=c.id;
+  $('approvalTitle').textContent=c.title;
+  $('approvalDetail').textContent=textOf(c.detail);
+  $('approvalBody').scrollTop=0;
+  $('decisions').replaceChildren(...['deny','approve'].map(action=>{
+    const b=button(action==='approve'?'批准':'拒绝',null,action==='approve'?'solid':'soft',()=>{
+      if (b.isConnected && confirmation()?.id===c.id) post(action,{id:c.id});
+    });
+    b.dataset.command=action;
+    return b;
+  }));
+}
+const modeInfo={
+  Desktop:{
+    greeting:'想让我在手机上做什么？', placeholder:'例如，打开下载文件夹，找出今天的 PDF',
+    examples:[
+      ['layers','打开应用','启动记事本','打开记事本，新建一份今天的待办清单，先不要保存。'],
+      ['folder','查找文件','查看最近下载','打开下载文件夹，按修改时间从新到旧排列，列出最近下载的 5 个文件。'],
+      ['chart','分析表格','汇总当前数据','查看当前打开的表格，按类别汇总本月开销，标出最大的三笔。'],
+      ['scan','查看屏幕','解读当前窗口','查看手机当前窗口，概括主要内容，先不要点击或输入。']
+    ]
+  },
+  Preview:{
+    greeting:'需要我指给你看哪里？',placeholder:'描述要在当前画面上标出的位置',
+    examples:[
+      ['pointer','标出位置','请在当前窗口标出搜索框的位置。'],
+      ['scan','引导下一步','请标出当前页面下一步要点击的位置，等我操作。']
+    ]
+  },
+  Track:{
+    greeting:'想定位屏幕上的哪个图标？',placeholder:'描述目标图标的颜色、形状和位置',
+    examples:[['scan','定位图标','请定位画面中蓝色方块里的白色加号。']]
+  }
+};
+function desktopMode() {return Object.hasOwn(modeInfo,state?.mode)?state.mode:'Desktop'}
+function renderHome() {
+  const mode=desktopMode(), info=modeInfo[mode];
+  $('greeting').textContent=info.greeting;
+  $('navLabel').textContent=$('modeText').textContent=modes[mode];
+  $('ideas').classList.toggle('compact',mode!=='Desktop');
+  $('ideas').replaceChildren(...info.examples.map(([icon,label,description,prompt])=>{
+    const b=button('',icon,'',()=>{
+      desktopOnly=mode==='Desktop' && newEngine==='flash';
+      choose('start');
+      editor.value=prompt||description;
+      saveDraft();resize();controls();
+    });
+    const text=node('span','',label);
+    if (prompt) text.append(node('small','',description));
+    b.append(text);b.title=prompt||description;
+    return b;
+  }));
+}
+function notice(message,problem=false) {
+  clearTimeout(noticeTimer);
+  $('notice').classList.toggle('problem',problem);
+  $('notice').hidden=!message;
+  $('notice').textContent=message;
+  if (message) noticeTimer=setTimeout(()=>$('notice').hidden=true,problem?7500:2300);
+}
+function copy(text) {
+  if (!navigator.clipboard) return notice('当前浏览器无法复制，请长按选择文字。',true);
+  navigator.clipboard.writeText(text).then(()=>notice('已复制'),()=>notice('无法复制，请选择文字后复制。',true));
+}
+function resultActions(text) {
+  const bar=node('div','actions');
+  bar.append(button('复制结果','copy','icon',()=>copy(text)));
+  if (lengthOf(text)<=2000) {
+    const save=button('保存到当前任务笔记','note','icon',()=>post('note',{text}));
+    save.dataset.command='note';
+    bar.append(save);
+  }
+  return bar;
+}
+
+// Build a small, inert subset of Markdown. Model text never enters the HTML parser.
+function inline(parent,text) {
+  const tokens=/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
+  for (const token of text.split(tokens)) {
+    if (token.length>2 && token.startsWith('`') && token.endsWith('`')) parent.append(node('code','',token.slice(1,-1)));
+    else if (token.length>4 && token.startsWith('**') && token.endsWith('**')) parent.append(node('strong','',token.slice(2,-2)));
+    else parent.append(token);
+  }
+}
+function result(text) {
+  const block=node('div','result'), lines=text.replace(/\r\n?/g,'\n').split('\n');
+  const splitRow=s=>s.trim().replace(/^\||\|$/g,'').split('|').map(v=>v.trim());
+  let paragraph=[], bullets=null;
+  function flush() {
+    if (!paragraph.length) return;
+    const p=node('p');
+    inline(p,paragraph.join('\n'));
+    block.append(p);
+    paragraph=[];
+  }
+  for (let i=0;i<lines.length;i++) {
+    const line=lines[i];
+    const item=line.match(/^\s*(?:[-*+] |(\d+)[.)] )(.+)/);
+    if (item) {
+      flush();
+      const tag=item[1]?'ol':'ul';
+      if (bullets?.localName!==tag) {
+        bullets=node(tag);
+        if (item[1]) bullets.start=Number(item[1]);
+        block.append(bullets);
+      }
+      const li=node('li');
+      inline(li,item[2]);bullets.append(li);
+      continue;
+    }
+    bullets=null;
+    if (!line.trim()) {flush();continue}
+    if (line.startsWith('```')) {
+      flush();
+      const chunk=[], panel=node('div','code'), bar=node('div','row spread');
+      while (++i<lines.length && !lines[i].startsWith('```')) chunk.push(lines[i]);
+      const source=chunk.join('\n');
+      bar.append(node('span','',line.slice(3).trim()||'代码'),button('复制代码','copy','icon',()=>copy(source)));
+      panel.append(bar,node('pre','',source));block.append(panel);
+    } else if (/^#{1,6}\s/.test(line)) {
+      flush();
+      const h=node('h3');inline(h,line.replace(/^#+\s+/,''));block.append(h);
+    } else if (line.includes('|') && lines[i+1]?.includes('|') && splitRow(lines[i+1]).every(s=>/^:?-{3,}:?$/.test(s))) {
+      flush();
+      const wrap=node('div','table'),table=node('table');
+      function row(content,cell) {
+        const tr=node('tr');
+        for (const value of splitRow(content)) {
+          const col=node(cell);inline(col,value);tr.append(col);
+        }
+        table.append(tr);
+      }
+      row(line,'th');i++;
+      while (lines[i+1]?.includes('|')) row(lines[++i],'td');
+      wrap.append(table);block.append(wrap);
+    } else paragraph.push(line);
+  }
+  flush();
+  return block;
+}
+const extensionLabels={
+  hold_key:'按住按键',release_hold:'松开按键',click_pointer:'点击鼠标',hover_pointer:'悬停指针',
+  drag_pointer:'拖动鼠标',drag_path:'沿路径拖动',move_relative:'移动指针',input_sequence:'执行组合手势',
+  inspect_window:'检查窗口',get_capabilities:'检查可用操作',annotate_pair:'标记画面差异',track_landmark:'跟踪参照物',
+  remember_template:'记录参照区域',repeat_visual_action:'根据画面重复操作',save_visual_profile:'保存识别规则'
+};
+function actionLabel(label) {
+  return label.replace(/^执行中 · /,'').replace(/^输入扩展 · (\w+)/,(_,tool)=>extensionLabels[tool]||'使用输入扩展')
+    .replace(/^左键点击 1 次/,'单击鼠标').replace(/^左键点击 2 次/,'双击鼠标').replace(/^右键点击 1 次/,'单击右键')
+    .replace(/^滚轮 · /,'').replace(/向([上下左右]) (\d+)/g,'向$1滚动 $2 格')
+    .replace(/^按键 "([^"]+)"$/,'按下 $1').replace(/^快捷键 /,'按下 ');
+}
+function statusLine(text,running=false) {
+  const tone=/失败|未完成/.test(text)?'bad':/暂停|等待|接管/.test(text)?'hold':/已完成/.test(text)?'ok':'';
+  const el=node('span','status '+tone);
+  el.append(node('span',running?'spinner':'dot'),node('span','',text));
+  return el;
+}
+function processView(turn) {
+  const {phase,status,actions,timing,observations}=turn, running=phase==='Running' && !turn.archived;
+  const hasDetails=actions.length || observations.length || timing;
+  if (!running && !hasDetails) return null;
+  const details=node('details',running?'trace live':'trace'), head=node('summary'), steps=node('div','steps');
+  const current=status.startsWith('正在判断由')?'正在安排任务':actionLabel(status||'正在准备任务');
+  const step=current.match(/^(第 \d+ 步) · (.+)/);
+  const title=running ? step?.[2] || current.replace(/ · \([^)]*\)$/,'') :
+    actions.length ? '操作记录 · '+(actions.length===64?'最近 ':'')+actions.length+' 项操作' : '执行过程';
+  const caret=glyph('down');caret.classList.add('caret');
+  head.append(running?node('span','spinner'):glyph('steps'),node('span','',title));
+  if (running && step) head.append(node('small','',step[1]));
+  if (!hasDetails) {
+    const live=node('div','trace live status');live.append(...head.childNodes);return live;
+  }
+  head.append(caret);
+  for (const text of observations) {
+    const line=node('div','step');
+    line.append(glyph('arrow'),node('span','',actionLabel(text)));steps.append(line);
+  }
+  for (const action of actions) {
+    const line=node('div','step'), icon=glyph(action.ok?'check':'reject');
+    icon.classList.add(action.ok?'ok':'bad');
+    const label=actionLabel(action.label);
+    const kind=/^按|^输入 \d/.test(label)?'keyboard':/滚动/.test(label)?'mouse':
+      /击|指针|拖动|移动/.test(label)?'pointer':'desktop';
+    const title=label.replace(/ · \([^)]*\)$/,'');
+    const name=node('span',action.ok?'':'bad',title+(action.ok?'':' · 未成功'));
+    line.title=label;
+    icon.setAttribute('aria-hidden','false');
+    icon.setAttribute('aria-label',action.ok?'操作已执行':'操作未成功');
+    line.append(glyph(kind),name,node('small','',action.elapsed_ms+' ms'),icon);
+    steps.append(line);
+  }
+  if (timing) {
+    const metric=node('div','step metric');
+    metric.append(glyph('clock'),node('span','',timing.replace('首字','首次响应')));
+    steps.append(metric);
+  }
+  details.append(head,steps);
+  return details;
+}
+const separator=/\n(用户补充或回答|用户纠偏：以下要求取代与之冲突的旧目标)\n/;
+function prompts(task) {
+  const parts=task.split(separator), values=[{text:parts[0]}];
+  for (let i=1;i<parts.length;i+=2) values.push({text:parts[i+1],correct:parts[i].startsWith('用户纠偏')});
+  return values;
+}
+function promptView(prompt) {
+  const el=node('div','mine',prompt.text);
+  if (prompt.correct) el.prepend(node('small','','修正目标'));
+  return el;
+}
+function agentHeading() {
+  const name=node('div','agent','Skydive');
+  name.prepend(document.querySelector('.brand .mark').cloneNode(true));
+  return name;
+}
+function answer(el,text,failed=false) {
+  if (!text) return;
+  const body=result(text);
+  if (failed) body.classList.add('bad');
+  el.append(body,resultActions(text));
+}
+function assistance(job,wholeTask) {
+  const box=node('section','assistance'), head=node('div','row');
+  head.append(glyph('layers'),node('span','','后台协助'),statusLine(job.state,ongoing(job)));
+  if (ongoing(job)) {
+    const cancel=button('停止协助','stop','danger',()=>post('cancel_codex',{id:job.id}));
+    cancel.dataset.command='cancel_codex';
+    head.append(cancel);
+  }
+  box.append(head);
+  if (!wholeTask) box.append(node('p','',job.text));
+  else if (ongoing(job)) box.append(node('p','muted','正在手机上处理这项任务，可通过局域网页面查看进度。'));
+  if (!wholeTask && !ongoing(job)) answer(box,job.result,job.state==='失败');
+  return box;
+}
+function previewImage(data) {
+  if (!data || !/^data:image\/(?:jpeg|png|webp);base64,/.test(data.src) ||
+      data.src.length>1500000 || !textOf(data.captured_at)) return null;
+  const figure=node('figure','preview'), image=node('img');
+  image.alt='手机屏幕预览';
+  image.onerror=()=>figure.remove();
+  image.src=data.src;
+  figure.append(image,node('figcaption','','手机画面 · '+data.captured_at));
+  return figure;
+}
+function drawTurn(turn) {
+  const item=turn.el, oldTrace=item.querySelector('.trace'), prior=oldTrace?.querySelector('.steps');
+  const scroll=prior?.scrollTop, pinned=prior && prior.scrollHeight-prior.clientHeight-scroll<12;
+  const part=document.createDocumentFragment();
+  if (turn.prompt) part.append(promptView(turn.prompt));
+  if (turn.promptOnly) {item.replaceChildren(part);return}
+  const {job,phase,status}=turn;
+  const name=agentHeading(), reply=node('div','reply');
+  if (job) {
+    if (ongoing(job)) reply.append(assistance(job,true));
+    else {
+      name.append(statusLine(job.state));
+      answer(reply,job.result,job.state==='失败');
+    }
+  } else {
+    if (phase!=='Running' && !turn.archived) name.append(statusLine(labels[phase]));
+    const preview=!turn.archived && previewImage(turn.preview);
+    if (preview) reply.append(preview);
+    const trace=processView(turn);
+    const live=!turn.archived && ['Running','Paused','TakenOver','Waiting'].includes(phase);
+    if (trace) {
+      if (trace.localName==='details') {
+        trace.dataset.live=String(live);
+        trace.open=oldTrace?.dataset.live===trace.dataset.live ? oldTrace.open : live;
+      }
+      reply.append(trace);
+    }
+    if (status && phase!=='Running' && phase!=='Stopping') {
+      if (['Waiting','Completed','Failed'].includes(phase)) answer(reply,status,phase==='Failed');
+      else if (!turn.archived) reply.append(node('p','muted',status));
+    }
+    for (const subtask of turn.subtasks) reply.append(assistance(subtask,false));
+  }
+  if (turn.archived && !reply.childElementCount) {item.replaceChildren(part);return}
+  part.append(name,reply);
+  item.replaceChildren(part);
+  const next=item.querySelector('.steps');
+  if (next && (!prior || oldTrace.open)) next.scrollTop=(!prior || pinned)?next.scrollHeight:scroll;
+}
+function addTurn(fields) {
+  const turn={el:node('li','turn'),...fields};
+  turns.push(turn);
+  $('messages').append(turn.el);
+  return turn;
+}
+function resetConversation() {
+  foreground=null;turns=[];$('messages').replaceChildren();
+}
+function linkedJob(taskId) {
+  const id=delegatedIds.get(taskId);
+  return id ? state.codex.find(job=>job.id===id) : null;
+}
+const turnKindLabels={act:'操作',inspect:'查看',progress:'进度',wait:'等待',finish:'完成',ask:'提问',error:'异常',supplement:'追加'};
+function turnKind(kind) {return turnKindLabels[kind]||kind||'操作';}
+const openTurns=new Set();
+function trajectoryView(turns,prefix) {
+  if (!Array.isArray(turns)||!turns.length) return null;
+  const box=node('div','turns');
+  turns.forEach((t,i)=>{
+    const key=`${prefix}:${t.run||0}:${t.turn||0}:${i}`;
+    const d=document.createElement('details');
+    d.className='turn-step';
+    if (openTurns.has(key)) d.open=true;
+    const summary=document.createElement('summary');
+    summary.append(node('span','turn-no','第 '+(t.turn||i+1)+' 轮'));
+    summary.append(node('span','turn-kind',turnKind(t.kind)));
+    summary.append(node('span','turn-action',t.action||'—'));
+    if (t.kind==='act'||t.kind==='error') {
+      summary.append(node('span',t.ok?'turn-ok':'turn-bad',t.ok?'成功':'失败'));
+    }
+    if (t.elapsed_ms>0) summary.append(node('small','',t.elapsed_ms+' ms'));
+    d.append(summary);
+    const body=node('div','turn-detail');
+    const meta=[];
+    if (t.run) meta.push('第 '+t.run+' 次执行');
+    if (t.time) meta.push(t.time);
+    meta.push(t.ok?'正常':'未成功');
+    body.append(node('p','',meta.join(' · ')));
+    if (t.detail) body.append(node('p','',t.detail));
+    d.append(body);
+    d.addEventListener('toggle',()=>{ if (d.open) openTurns.add(key); else openTurns.delete(key); });
+    box.append(d);
+  });
+  return box;
+}
+function messageNodes(msgs,prefix,interactive=true) {
+  const frag=document.createDocumentFragment();
+  if (!Array.isArray(msgs)) return frag;
+  for (const m of msgs) {
+    if (!m) continue;
+    if (m.role==='user') {
+      const bubble=node('div','mine',m.text||'');
+      if (m.title) bubble.prepend(node('small','',m.title));
+      frag.append(bubble);
+      continue;
+    }
+    const head=node('div','agent');
+    head.append(document.querySelector('.brand .mark').cloneNode(true));
+    const label=m.kind==='trace' && m.title ? 'Skydive · '+m.title : 'Skydive';
+    head.append(node('span','',label));
+    if (m.time) head.append(node('small','',m.time));
+    const reply=node('div','reply');
+    if (m.kind==='trace') {
+      const traj=trajectoryView(m.turns, `${prefix}:${m.id}`);
+      if (traj) reply.append(traj);
+      if (Array.isArray(m.lines)) for (const line of m.lines) reply.append(node('p','muted',line));
+      if (!traj && !(m.lines&&m.lines.length) && m.title==='执行中') reply.append(node('p','muted','正在等待第一轮决策…'));
+    } else if (m.kind==='result') {
+      if (interactive) answer(reply,m.text||'',false);
+      else if (m.text) reply.append(result(m.text));
+    } else if (m.kind==='error') {
+      if (interactive) answer(reply,m.text||'',true);
+      else if (m.text) { const body=result(m.text); body.classList.add('bad'); reply.append(body); }
+    } else if (m.text) {
+      if (interactive) answer(reply,m.text,false);
+      else reply.append(result(m.text));
+    }
+    frag.append(head,reply);
+  }
+  return frag;
+}
+function renderMessages(msgs,next) {
+  const listEl=$('messages');
+  listEl.hidden=false;
+  const li=node('li','turn');
+  li.append(messageNodes(msgs, next.task_id||'task'));
+  listEl.replaceChildren(li);
+}
+function updateConversation(old,next,submitted) {
+  const {task,status,phase,task_id,codex}=next;
+  if (task_id && next.delegated_job) delegatedIds.set(task_id,next.delegated_job);
+  else if (task_id) delegatedIds.delete(task_id);
+  for (const id of delegatedIds.keys()) {
+    if (id!==task_id && !next.history.some(h=>h.id===id)) delegatedIds.delete(id);
+  }
+  const msgs=Array.isArray(next.messages)?next.messages:[];
+  const changed=old?.task!==task || old?.task_id!==task_id || ['start','restore'].includes(submitted);
+  if (!task && old?.task && foreground) resetConversation();
+  const showTask=task && msgs.length && (!draftNew || changed || active());
+  if (!showTask) return;
+  draftNew=false;
+  const key=JSON.stringify([task_id,phase,status,next.timing,codex,msgs]);
+  if (foreground && foreground.key===key && !changed) return;
+  const keepScroll=!follow ? feed.scrollTop : 0;
+  renderMessages(msgs,next);
+  if (!follow) feed.scrollTop=keepScroll;
+  foreground={key,archived:false};
+}
+function recentTasks() {
+  const fragment=document.createDocumentFragment();
+  for (const entry of state.history) {
+    const b=button('',null,entry.id===state.task_id && page==='task' && !draftNew?'current':'',()=>{
+      post('restore',{id:entry.id});
+    });
+    const title=prompts(entry.text)[0].text;
+    b.title=title;
+    b.append(node('span','ellipsis',title));
+    fragment.append(b);
+  }
+  if (!state.history.length) fragment.append(node('p','','暂无历史任务'));
+  $('recents').replaceChildren(fragment);
+}
+function record(entry) {
+  const card=node('article','record');
+  card.tabIndex=-1;
+  card.dataset.id=entry.id;
+  const job=linkedJob(entry.id);
+  const head=statusLine(job?.state||entry.state,ongoing(job||entry));
+  head.append(node('small','',engineName(entry.engine)),node('time','',entry.time));
+  card.append(head);
+  const msgs=Array.isArray(entry.messages)?entry.messages:[];
+  const processing=job && ongoing(job||entry);
+  const output=processing?'':job?.result || entry.result.replace(/^Codex (?:已完成|失败|已停止) · /,'');
+  if (msgs.length) {
+    const chat=node('div','history-chat');
+    chat.append(messageNodes(msgs,'h:'+entry.id,false));
+    card.append(chat);
+  } else {
+    for (const prompt of prompts(entry.text)) {
+      card.append(node('h3','',(prompt.correct?'修正目标 · ':'')+prompt.text));
+    }
+    if (processing) card.append(assistance(job,true));
+    if (output) card.append(result(output));
+  }
+  if (entry.notes?.length) {
+    const details=node('details','trace');
+    details.append(node('summary','',entry.notes.length+' 条任务笔记'),node('div','note-line',entry.notes.join('\n')));
+    card.append(details);
+  }
+  const actions=node('div','actions');
+  const open=button('打开对话','play','soft',()=>post('restore',{id:entry.id}));
+  if (!processing) {open.dataset.command='restore';actions.append(open)}
+  if (output) actions.append(button('复制结果','copy','icon',()=>copy(output)));
+  card.append(actions);
+  return card;
+}
+function renderLibrary() {
+  if (page==='task' || !state) return;
+  const query=$('query').value.toLowerCase().trim();
+  const filtered=page==='history' && query;
+  const entries=filtered ? state.history.filter(x=>(x.text+'\n'+(linkedJob(x.id)?.result||x.result)).toLowerCase().includes(query)) : state[page];
+  const [icon,title,empty,hint]={
+    notes:['note','任务笔记','还没有笔记','在下方记下当前任务需要用到的信息。'],
+    history:['clock','历史任务',filtered?'没有匹配的任务':'还没有历史任务',filtered?'试试其他关键词。':'手机上的任务记录会显示在这里。']
+  }[page];
+  $('libraryTitle').textContent=title;
+  $('search').hidden=page!=='history';
+  $('returnTask').hidden=!active();
+  $('blank').hidden=!!entries.length;
+  glyph(icon,$('blankIcon'));
+  $('blankTitle').textContent=empty;
+  $('blankText').textContent=hint;
+  $('lead').hidden=!entries.length;
+  $('lead').textContent=page==='history' ? (active()?'停止当前任务后即可载入历史。':'载入后先暂停，检查手机画面再继续。') :
+    '当前任务 · '+entries.length+' / 64 条';
+  const frag=document.createDocumentFragment();
+  for (const entry of entries) {
+    if (page!=='notes') frag.append(record(entry));
+    else {
+      const el=node('article','record');
+      el.append(node('p','record-body',entry),button('复制笔记','copy','icon',()=>copy(entry)));frag.prepend(el);
+    }
+  }
+  $('cards').replaceChildren(frag);
+  controls();
+}
+function toggleSidebar(open) {
+  const narrow=matchMedia('(max-width:840px)').matches;
+  $('app').classList.toggle('drawer',narrow && open);
+  if (!narrow) $('app').classList.toggle('collapsed',!open);
+  $('workspace').inert=narrow && open;
+  if (narrow && open) $('collapse').focus();
+}
+function closeDrawer() {
+  if ($('app').classList.contains('drawer')) toggleSidebar(false);
+}
+function atEnd() {return feed.scrollHeight-feed.clientHeight-feed.scrollTop<64}
+function toEnd() {
+  follow=true;
+  feed.scrollTop=feed.scrollHeight;
+  $('jump').hidden=true;
+}
+function layout() {
+  const chat=page==='task', home=chat && !$('messages').childElementCount;
+  const parent=home?$('home'):$('dock');
+  const moved=$('editor').parentElement!==parent;
+  if (moved) {
+    const focused=editor===document.activeElement;
+    if (home) $('home').insertBefore($('editor'),$('ideas'));
+    else parent.append($('editor'));
+    if (focused && chat) editor.focus({preventScroll:true});
+  }
+  $('home').hidden=!home;
+  $('messages').hidden=!chat || home;
+  $('library').hidden=chat;
+  $('dock').hidden=home || (!chat && page!=='notes');
+  if (moved) resize();
+  $('tip').hidden=!chat;
+  $('jump').hidden=!chat || home || follow;
+  $('title').textContent=modes[desktopMode()];
+  $('navStatus').textContent=active()?labels[state.phase]:'';
+  for (const b of document.querySelectorAll('.nav[data-page]')) b.classList.toggle('current',b.dataset.page===page);
+}
+function showPage(next) {
+  closeDrawer();sheet.close();
+  notice('');
+  saveDraft();
+  page=next;
+  $('query').value='';
+  layout();
+  renderLibrary();
+  updateEditor();
+  if (page==='task') toEnd();
+  else feed.scrollTop=0;
+}
+function infoDialog(title,sections) {
+  closeDrawer();
+  $('options').replaceChildren();
+  $('sheetTitle').textContent=title;
+  const info=$('info');
+  info.hidden=false;
+  info.replaceChildren();
+  for (const [head,body] of sections) {
+    if (head) info.append(node('h3','',head));
+    info.append(node('p','',body));
+  }
+  if (!sheet.open) sheet.showModal();
+}
+function newTask() {
+  if (active()) {
+    showPage('task');
+    notice('当前任务还在进行，可以补充要求，或停止后新建任务。');
+    return;
+  }
+  showPage('task');
+  resetConversation();draftNew=true;
+  intent='start';desktopOnly=false;drafts.task='';
+  layout();updateEditor();recentTasks();
+  editor.focus();
+}
+function help() {
+  infoDialog('使用帮助',[
+    ['选择模型','任务由手机上的 DeepSeek Flash 执行。补充要求会继续当前任务，修正目标会替换冲突的旧目标并重新观察手机屏幕。'],
+    ['手机操作','描述你想在手机上完成的事。点示例会填入可修改的指令，点「开始执行」后手机会自动退到后台执行。按 Enter 发送，Shift + Enter 换行。'],
+    ['仅操作手机','任务在手机上由 DeepSeek Flash 自动执行，模型只能看到它自己截取的屏幕画面。'],
+    ['调整和停止','执行中可以暂停、补充要求或修正目标；补充不会中断当前回合，会在下一轮并入同一对话。网页和手机端始终共享同一条对话。'],
+    ['历史与笔记','最近 12 条对话可按内容搜索，点「打开对话」即可无缝接续；网页和手机可以同时给同一条对话发消息，不会暂停或切换控制方。每条回复的完整行动轨迹按轮次折叠显示，点击可展开。笔记属于当前任务，新任务会使用新的笔记。']
+  ]);
+}
+function connection() {
+  infoDialog('手机连接',[
+    [online?'已连接 · '+modes[desktopMode()]:'未连接',online?'在手机端可切换手机操作、屏幕指导和实时定位。':'请检查局域网连接，并在手机上打开「开启局域网服务」。'],
+    ['局域网访问','能访问此地址的设备都能查看任务和操作手机。请仅在可信网络中使用。关闭网页后手机仍会继续执行任务，关闭局域网服务请在手机上操作。']
+  ]);
+}
+function menu(title,options) {
+  closeDrawer();
+  $('sheetTitle').textContent=title;
+  $('info').hidden=true;
+  $('options').replaceChildren(...options);
+  if (!sheet.open) sheet.showModal();
+}
+function commandButton(label,icon,tip,click) {
+  const el=button('',icon,'',()=>{sheet.close();click()});
+  const wrap=node('span','',label);
+  if (tip) wrap.append(node('small','',tip));
+  el.append(wrap);
+  return el;
+}
+function more() {
+  menu('更多操作',[
+    commandButton(modes[desktopMode()],'desktop','',()=>showPage('task')),
+    commandButton('历史任务','clock','',()=>showPage('history')),
+    commandButton('任务笔记','note','',()=>showPage('notes')),
+    commandButton('清除标注','eraser','',()=>post('clear_ink')),
+    commandButton('使用帮助','help','',help)
+  ]);
+  $('options').children[3].dataset.command='clear_ink';
+  controls();
+}
+const intentLabels={
+  start:['新任务','desktop','开始新的手机任务'],
+  append:['补充要求','plus','保留现有目标，继续当前任务'],
+  correct:['修正目标','edit','替换与新要求冲突的旧目标'],
+  note:['记笔记','note','保存到当前任务，供助手参考']
+};
+function intentDetails(a) {
+  if (a==='correct' && currentEngine()==='skydive') return ['修正目标','edit','中断旧指令并重新连接'];
+  if (a==='append' && state?.phase==='Waiting') return ['回复','arrow','回答助手的问题并继续'];
+  if (a==='append' && !active()) return ['继续对话','arrow','接着上一个任务继续'];
+  return intentLabels[a];
+}
+function defaultIntent() {
+  return active() || (foreground && !draftNew && state?.phase!=='Idle')?'append':'start';
+}
+function draftKey() {
+  if (page==='notes' || intent==='note') return 'note';
+  return 'task';
+}
+function saveDraft() {drafts[draftKey()]=editor.value}
+function resize() {
+  editor.style.height='auto';
+  editor.style.height=editor.scrollHeight+'px';
+}
+function updateEditor() {
+  const value=drafts[draftKey()];
+  if (editor.value!==value) editor.value=value;
+  resize();controls();
+}
+function choose(a) {
+  if (page!=='task') showPage('task');
+  sheet.close();
+  saveDraft();intent=a;
+  updateEditor();editor.focus();
+}
+function pick() {
+  const choices=['start','append','correct','note'].filter(a=>{
+    if (a==='append' || a==='correct') return state?.task && !draftNew;
+    return a!=='start' || !active();
+  });
+  menu('发送方式',choices.map(a=>{
+    const b=commandButton(...intentDetails(a),()=>choose(a));
+    b.dataset.act=a;
+    b.dataset.command=a;
+    const selected=a===intent;
+    b.setAttribute('aria-pressed',String(selected));
+    if (selected) b.append(glyph('check'));
+    return b;
+  }));
+  controls();
+}
+function submission() {
+  let text=editor.value.trim();
+  const action=page==='notes'?'note':intent;
+  if (action!=='note' && selectedEngine()==='flash') {
+    // Keep pasted requests in the same conversation, including legacy CLI shortcuts.
+    text=text.replace(/^(?:(?:[\/@]codex(?=[:：\s]|$)|codex(?=[:：]))[:：]*\s*)+/i,'');
+    if (action==='start' && desktopMode()==='Desktop') {
+      const direct=/^\/desktop(?:\s+|$)/i;
+      const desktop=desktopOnly || direct.test(text);
+      text=text.replace(direct,'').trim();
+      if (desktop && text) text='/desktop '+text;
+    }
+  }
+  return {action,text,limit:action==='note'?2000:6000};
+}
+function unavailable(a) {
+  if (!state || !online || posting) return true;
+  switch (a) {
+    case 'start':return active() || (newEngine==='skydive' && !!skydiveBlocked());
+    case 'restore':return active();
+    case 'approve':case 'deny':return !confirmation();
+    case 'append':case 'correct':return !state.task || state.phase==='Stopping' ||
+      (a==='append' && !!confirmation()) || (currentEngine()==='skydive' && !!skydiveBlocked());
+    case 'pause':return !['Running','TakenOver'].includes(state.phase);
+    case 'resume':return !['Paused','TakenOver','Failed','Waiting'].includes(state.phase) || !state.task;
+    case 'stop':return !active() || state.phase==='Stopping';
+    case 'note':return state.notes.length>=64;
+    default:return false;
+  }
+}
+function controls() {
+  const s=state||{}, phase=s.phase;
+  const {action:a,text,limit}=submission(), count=lengthOf(text);
+  const [label,icon]=intentDetails(a);
+  const mode=desktopMode(), start=a==='start';
+  engineControls();
+  renderApproval();
+  $('desktopOnly').hidden=!start || mode!=='Desktop' || newEngine==='skydive';
+  $('desktopOnly').disabled=posting;
+  $('desktopOnly').setAttribute('aria-checked',String(desktopOnly || /^\/desktop(?:\s|$)/i.test(editor.value.trim())));
+  $('modeLabel').hidden=!start || mode==='Desktop';
+  $('tip').textContent=selectedEngine()==='skydive' ? '补充要求会继续当前会话，修正目标会中断旧指令并重新连接。' : mode==='Desktop' ? (start && $('desktopOnly').getAttribute('aria-checked')==='true'?
+    '本次任务只通过手机界面执行。':'Skydive 会操作你的手机，必要时可在后台协助。'):
+    mode==='Preview'?'屏幕指导只在手机上标注，实际操作由你完成。':'定位到目标后只移动鼠标指针，不点击。';
+  $('control').hidden=page!=='task' || !(active() || (phase==='Failed' && !draftNew));
+  $('phase').textContent=labels[phase]||'';
+  $('mode').textContent=modes[s.mode]||'';
+  $('control').dataset.tone=phase==='Failed'?'bad':['Paused','Waiting','TakenOver'].includes(phase)?'hold':'';
+  $('pause').hidden=!['Running','TakenOver'].includes(phase);
+  $('resume').hidden=!['Paused','TakenOver','Failed'].includes(phase);
+  $('stop').hidden=!active() || phase==='Stopping';
+  for (const action of ['pause','resume','stop']) $(action).disabled=unavailable(action);
+  $('ink').disabled=unavailable('clear_ink');
+  for (const b of document.querySelectorAll('[data-command]')) b.disabled=unavailable(b.dataset.command);
+  $('picker').hidden=page==='notes' || (start && (!foreground || draftNew));
+  $('quickNote').hidden=page==='notes' || a==='note' || count>limit-100;
+  $('selected').textContent=label;
+  $('picker').setAttribute('aria-label','发送方式，当前为'+label);
+  glyph(icon,$('intentIcon'));
+  $('limit').hidden=count<=limit-100;
+  $('limit').textContent=count+' / '+limit;
+  $('limit').classList.toggle('over',count>limit);
+  editor.placeholder=({
+    start:modeInfo[mode].placeholder,
+    note:s.notes?.length>=64?'当前任务笔记已满':'记录当前任务的要点…',
+    correct:'描述新的目标，替换冲突的旧要求…',
+    append:confirmation()?'请先批准或拒绝上方请求…':phase==='Waiting'?'回复助手的问题…':'补充要求，或调整下一步操作…'
+  })[a];
+  $('send').disabled=unavailable(a) || !text || count>limit;
+  const caption=start?({Desktop:'开始执行',Preview:'开始指导',Track:'开始定位'})[mode] : a==='note'?'保存':'';
+  const sendLabel=posting?'发送中':caption||'发送';
+  $('send').classList.toggle('withText',!!caption);
+  $('sendLabel').textContent=caption;
+  $('sendLabel').hidden=!caption;
+  glyph(start?'play':a==='note'?'check':'up',$('sendIcon'));
+  $('send').setAttribute('aria-label',sendLabel);
+  $('send').title=sendLabel;
+  $('new').disabled=$('newMobile').disabled=!state || posting;
+}
+function connectionState(ok,reason='') {
+  online=ok;
+  if (!ok) discardPreview();
+  $('linkText').textContent=ok?'手机已连接':'正在重连';
+  $('signal').dataset.live=ok?'yes':'no';
+  $('offline').hidden=ok;
+  $('reason').textContent=reason;
+  controls();
+}
+let acknowledged='';
+function applyState(raw) {
+  if (!raw || !Object.hasOwn(labels,raw.phase)) throw new Error('无效的任务状态');
+  const next={...raw,task:textOf(raw.task),status:textOf(raw.status),messages:list(raw.messages),
+    history:list(raw.history),codex:list(raw.codex),notes:list(raw.notes)};
+  const old=state, submitted=acknowledged;
+  acknowledged='';
+  state=next;
+  if (!old || old.task_id!==next.task_id || old.engine!==next.engine || submitted==='restore' || submitted==='start') newEngine=currentEngine();
+  if (!active() && skydiveBlocked()) newEngine='flash';
+  const shouldScroll=follow || !!submitted;
+  const taskChanged=!old || next.task!==old.task || next.task_id!==old.task_id;
+  updateConversation(old,next,submitted);
+  if (intent!=='note' && (taskChanged || next.phase!==old?.phase ||
+      ['start','restore','append','correct'].includes(submitted))) {
+    if (intent!=='correct' || submitted || !active()) intent=defaultIntent();
+  }
+  if (!old || next.mode!==old.mode) renderHome();
+  if ((old && next.mode!==old.mode) || taskChanged && next.task) desktopOnly=false;
+  layout();
+  if (!old || taskChanged || submitted || JSON.stringify(next.history)!==JSON.stringify(old.history)) recentTasks();
+  if (page!=='task' && (!old || submitted || old.phase!==next.phase ||
+    (page==='history' && JSON.stringify(old.codex)!==JSON.stringify(next.codex)) ||
+    JSON.stringify(old[page])!==JSON.stringify(next[page]))) renderLibrary();
+  connectionState(true);
+  if (page==='task' && shouldScroll) toEnd();
+}
+let reader=null;
+async function poll() {
+  if (document.hidden || reader || posting) return;
+  const controller=new AbortController();
+  reader=controller;
+  const timer=setTimeout(()=>controller.abort(),6000);
+  try {
+    const response=await fetch('/api/state',{cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});
+    if (response.status===403) throw new Error('请使用手机端显示的访问地址。');
+    if (!response.ok) throw new Error();
+    const raw=await response.json();
+    if (reader!==controller) return;
+    if (online && !acknowledged && foreground?.key!==null && raw.revision!=null && raw.revision===state?.revision) return;
+    applyState(raw);
+  } catch (error) {
+    if (reader===controller) connectionState(false,error.message==='请使用手机端显示的访问地址。'?error.message:'与手机断开连接，正在重试…');
+  } finally {
+    clearTimeout(timer);
+    if (reader===controller) reader=null;
+  }
+}
+function abortPoll() {
+  reader?.abort();reader=null;
+}
+function discardPreview() {
+  if (!foreground?.preview) return;
+  foreground.el.querySelector('.preview')?.remove();
+  foreground.preview=null;
+  foreground.key=null;
+  state.desktop_preview=null;
+}
+function requestId() {
+  return crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+}
+const errors={400:'请求格式不正确',403:'访问被拒绝，请检查手机端显示的地址',409:'任务状态已变化，请核对后再操作',
+  413:'消息过长，请缩短后再发',415:'服务不支持此消息格式',422:'无法识别消息内容',503:'手机端已关闭访问'};
+async function post(action,fields={},submitted=false) {
+  if (unavailable(action)) return;
+  const original=editor.value, key=draftKey(), request=JSON.stringify({action,...fields});
+  // A lost acknowledgement must not turn a manual retry into a second command.
+  const id=pending?.request===request?pending.id:requestId();
+  const body=JSON.stringify({action,...fields,request_id:id});
+  if (new TextEncoder().encode(body).length>65536) return notice(errors[413],true);
+  abortPoll();
+  posting=true;controls();
+  const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),10000);
+  try {
+    const response=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body,
+      cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});
+    const result=await response.json().catch(()=>null);
+    if (!response.ok) {
+      pending=null;
+      notice(textOf(result?.error).slice(0,240) || errors[response.status] || '手机未接收指令，请核对任务状态。',true);
+      return;
+    }
+    if (result?.ok!==true) throw new Error();
+    pending=null;acknowledged=action;
+    if (submitted && drafts[key]===original) {
+      drafts[key]='';
+      if (key===draftKey()) editor.value='';
+    }
+    if (['start','restore','correct','append'].includes(action)) {
+      draftNew=false;intent='append';
+      if (action==='restore') {showPage('task');notice('已打开该对话，可直接发送消息继续。')}
+    } else if (action==='note') {
+      if (submitted && page==='task') intent=defaultIntent();
+      notice('笔记已保存');
+    } else if (action==='cancel_codex') notice('已请求停止后台协助');
+    else if (action==='clear_ink') notice('已请求清除标注');
+    updateEditor();
+  } catch {
+    pending={request,id};
+    notice('未收到回执，指令可能已执行。请先核对任务状态。',true);
+    connectionState(false,'正在重新获取手机状态…');
+  } finally {
+    clearTimeout(timer);
+    posting=false;
+    online=false;
+    controls();
+    await poll();
+  }
+}
+
+$('flash').onclick=()=>selectEngine('flash');
+$('skydive').onclick=()=>selectEngine('skydive');
+$('picker').onclick=pick;
+$('quickNote').onclick=()=>choose('note');
+$('close').onclick=()=>sheet.close();
+sheet.onclick=e=>{
+  if (e.target!==sheet) return;
+  const r=sheet.getBoundingClientRect();
+  if (e.clientY<r.top || e.clientY>r.bottom || e.clientX<r.left || e.clientX>r.right) sheet.close();
+};
+$('menu').onclick=()=>toggleSidebar(true);
+$('collapse').onclick=$('shade').onclick=()=>toggleSidebar(false);
+matchMedia('(max-width:840px)').onchange=()=>{closeDrawer();$('workspace').inert=false};
+$('new').onclick=$('newMobile').onclick=newTask;
+$('more').onclick=more;
+$('signal').onclick=connection;
+$('help').onclick=help;
+$('retry').onclick=()=>{abortPoll();poll()};
+$('ink').onclick=()=>{closeDrawer();post('clear_ink')};
+$('query').oninput=renderLibrary;
+$('back').onclick=$('returnTask').onclick=()=>showPage('task');
+$('desktopOnly').onclick=()=>{
+  desktopOnly=$('desktopOnly').getAttribute('aria-checked')!=='true';
+  if (!desktopOnly) {
+    editor.value=editor.value.trimStart().replace(/^\/desktop(?:\s+|$)/i,'');
+    saveDraft();resize();
+  }
+  controls();
+};
+$('jump').onclick=toEnd;
+feed.onscroll=()=>{
+  if (page!=='task' || !$('messages').childElementCount) return;
+  follow=atEnd();
+  $('jump').hidden=follow;
+};
+for (const el of document.querySelectorAll('[data-page]')) el.onclick=()=>{
+  showPage(el.dataset.page);
+  if (el.dataset.icon==='search') $('query').focus();
+};
+for (const a of ['pause','resume','stop']) $(a).onclick=()=>post(a);
+editor.oninput=()=>{saveDraft();resize();controls()};
+editor.addEventListener('compositionstart',()=>{composing=true});
+editor.addEventListener('compositionend',()=>{composing=false});
+editor.onkeydown=e=>{
+  if (e.key==='Enter' && !e.shiftKey && !e.isComposing && !composing && e.keyCode!==229) {
+    e.preventDefault();
+    if (!e.repeat && !$('send').disabled) $('compose').requestSubmit();
+  }
+};
+$('compose').onsubmit=e=>{
+  e.preventDefault();
+  const {action,text} = submission();
+  if (!composing && !$('send').disabled && ['task','notes'].includes(page)) {
+    post(action,action==='start'?{text,engine:newEngine}:{text},true);
+  }
+};
+document.addEventListener('keydown',e=>{
+  if (sheet.open || e.isComposing) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k') {
+    e.preventDefault();showPage('history');$('query').focus();
+  } else if (e.key==='Escape') {
+    if ($('app').classList.contains('drawer')) closeDrawer();
+    else if (page!=='task') showPage('task');
+  }
+});
+function fit() {
+  const v=window.visualViewport;
+  if (!v) return;
+  $('app').style.height=v.scale===1?Math.round(v.height)+'px':'';
+  $('app').style.top=v.scale===1?Math.round(v.offsetTop)+'px':'';
+  if (follow && page==='task' && $('messages').childElementCount) toEnd();
+}
+window.visualViewport?.addEventListener('resize',fit);
+window.visualViewport?.addEventListener('scroll',fit);
+document.addEventListener('visibilitychange',()=>{
+  if (document.hidden) {abortPoll();discardPreview()}
+  else poll();
+});
+window.addEventListener('pagehide',abortPoll);
+window.addEventListener('pageshow',e=>{if (e.persisted) poll()});
+fit();controls();poll();
+setInterval(poll,1000);
+</script>
+</body>
+</html>

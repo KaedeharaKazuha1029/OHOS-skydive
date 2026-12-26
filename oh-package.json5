@@ -1,0 +1,6 @@
+{
+  "modelVersion": "6.0.0",
+  "description": "Skydive Flash for HarmonyOS 7 (on-device agent loop over embedded HDC)",
+  "dependencies": {},
+  "devDependencies": {}
+}

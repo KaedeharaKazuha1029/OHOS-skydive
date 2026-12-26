@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "Skydive OHOS entry module",
+  "main": "",
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "libskydive_hdc.so": "file:./src/main/cpp/types/libskydive_hdc"
+  }
+}

@@ -1,0 +1,14 @@
+.hvigor/
+.hosttest/
+.cxx/
+oh_modules/
+entry/.cxx/
+entry/build/
+entry/oh_modules/
+entry/oh_modules
+local.properties
+.idea/
+*.iml
+.local/
+*.orig
+*.rej

@@ -1,0 +1,5 @@
+# Keep native bridge names and entry points.
+-enable-property-obfuscation
+-enable-toplevel-obfuscation
+-enable-filename-obfuscation
+-enable-export-obfuscation

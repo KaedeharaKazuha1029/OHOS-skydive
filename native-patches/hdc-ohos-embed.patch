@@ -1,0 +1,92 @@
+--- a/src/common/base.cpp
++++ b/src/common/base.cpp
+@@ -20,10 +20,14 @@
+ #include <cstring>
+ #include <dirent.h>
+ #include <iomanip>
++#ifndef HDC_OHOS_EMBED
+ #include <openssl/bio.h>
+ #include <openssl/buffer.h>
+ #include <openssl/evp.h>
+ #include <openssl/md5.h>
++#else
++#include "ohos_compat.h"
++#endif
+ #include <random>
+ #include <sstream>
+ #include <sys/stat.h>
+@@ -1867,7 +1871,11 @@
+     // The return value is the length of the string after Base64
+     int Base64EncodeBuf(const uint8_t *input, const int length, uint8_t *bufOut)
+     {
++#ifdef HDC_OHOS_EMBED
++        return OhosCompat::Base64Encode(input, length, bufOut);
++#else
+         return EVP_EncodeBlock(bufOut, input, length);
++#endif
+     }
+ 
+     vector<uint8_t> Base64Encode(const uint8_t *input, const int length)
+@@ -1924,9 +1932,15 @@
+             return 0;
+         }
+ 
++#ifdef HDC_OHOS_EMBED
++        if (OhosCompat::Base64Decode(bufOut, input, length) > 0) {
++            return nRetLen;
++        }
++#else
+         if (EVP_DecodeBlock(bufOut, input, length) > 0) {
+             return nRetLen;
+         }
++#endif
+         return 0;
+     }
+ 
+--- a/src/common/common.h
++++ b/src/common/common.h
+@@ -31,6 +31,7 @@
+ #endif
+ #include <map>
+ #include <mutex>
++#ifndef HDC_OHOS_EMBED
+ #include <openssl/crypto.h>
+ #include <openssl/err.h>
+ #include <openssl/evp.h>
+@@ -40,6 +41,7 @@
+ #include <openssl/rsa.h>
+ #include <openssl/sha.h>
+ #include <openssl/ssl.h>
++#endif
+ #include <queue>
+ #include <set>
+ #include <stdio.h>
+--- a/src/common/define_enum.h
++++ b/src/common/define_enum.h
+@@ -25,6 +25,10 @@
+ enum ConnType { CONN_USB = 0, CONN_TCP, CONN_SERIAL, CONN_BT, CONN_UNKNOWN };
+ const std::string conTypeDetail[] = { "USB", "TCP", "UART", "BT", "UNKNOWN" };
+ 
++#ifndef HDC_SUPPORT_UART
++/* server.cpp still arms a USB reconnect timer with these two constants. */
++enum UartTimerFallback { UV_TIMEOUT = 10, UV_REPEAT = 100 };
++#endif
+ #ifdef HDC_SUPPORT_UART
+ enum UartTimeConst {
+     UV_TIMEOUT = 10,
+### added file: src/common/ohos_base64.cpp
+### added file: src/common/ohos_compat.h
+--- a/src/host/server_for_client.cpp
++++ b/src/host/server_for_client.cpp
+@@ -276,7 +276,10 @@
+         WRITE_LOG(LOG_FATAL, "Module client initial failed");
+         return -1;
+     }
+-#ifndef __OHOS__
++#if !defined(__OHOS__) || defined(HDC_OHOS_EMBED)
++    // HDC_OHOS_EMBED: an app sandbox cannot bind the system UDS path
++    // (/data/hdc/hdc_debug/hdc_server); the embedded host and its in-process
++    // client use a loopback TCP control port instead.
+     if (!channelHostPort.size() || !channelHost.size() || !channelPort) {
+         WRITE_LOG(LOG_FATAL, "Listen string initial failed");
+         return -2;  // -2:err for Listen initial failed
