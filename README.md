@@ -92,7 +92,7 @@ cd ohos
 .\scripts\build.ps1 -Install -Target <手机IP>:<无线调试端口>
 ```
 
-> 仓库不包含任何签名证书、profile 或密码。需要生成可安装的签名 HAP 时，请在 DevEco Studio 中打开工程，通过 `Project Structure → Signing Configs` 使用你自己的华为账号自动签名；未配置签名时 `build.ps1` 只产出未签名 HAP。
+> 仓库不包含任何签名证书、profile 或密码（`build-profile.json5` 已加入 `.gitignore`，本地签名配置不会提交）。首次克隆后请先复制模板 `build-profile.example.json5` 为 `build-profile.json5`，再用 DevEco Studio 打开工程，通过 `Project Structure → Signing Configs` 使用你自己的华为账号自动签名；未配置签名时 `build.ps1` 只产出未签名 HAP。
 
 宿主机逻辑测试（无需手机）：
 

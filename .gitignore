@@ -12,3 +12,6 @@ local.properties
 .local/
 *.orig
 *.rej
+
+# Local DevEco signing configuration (contains local paths / signing material)
+build-profile.json5
