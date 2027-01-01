@@ -6,6 +6,8 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "libskydive_hdc.so": "file:./src/main/cpp/types/libskydive_hdc"
+    "libskydive_hdc.so": "file:./src/main/cpp/types/libskydive_hdc",
+    "libskydive_capture.so": "file:./src/main/cpp/types/libskydive_capture",
+    "libdsh_host.so": "file:./src/main/cpp/types/libdsh_host"
   }
 }

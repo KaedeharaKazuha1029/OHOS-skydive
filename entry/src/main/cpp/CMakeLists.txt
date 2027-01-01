@@ -83,3 +83,16 @@ target_link_libraries(skydive_hdc PRIVATE
     ohcrypto
     dl
 )
+
+# Native H.264 screen capture stream (OpenAI Skydive-style video source).
+# Uses OH_AVScreenCapture in OH_ENCODED_STREAM mode; no HDC/JPEG/canvas path.
+add_library(skydive_capture SHARED capture/skydive_capture.cpp)
+target_compile_features(skydive_capture PRIVATE cxx_std_17)
+target_compile_options(skydive_capture PRIVATE -O2 -fexceptions -frtti)
+target_link_libraries(skydive_capture PRIVATE
+    ace_napi.z
+    hilog_ndk.z
+    native_avscreen_capture.so
+    dl
+)
+set_target_properties(skydive_capture PROPERTIES SKIP_BUILD_RPATH ON)

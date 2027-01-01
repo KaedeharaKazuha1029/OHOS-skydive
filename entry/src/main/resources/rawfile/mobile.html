@@ -921,7 +921,7 @@ function linkedJob(taskId) {
   const id=delegatedIds.get(taskId);
   return id ? state.codex.find(job=>job.id===id) : null;
 }
-const turnKindLabels={act:'操作',inspect:'查看',progress:'进度',wait:'等待',finish:'完成',ask:'提问',error:'异常',supplement:'追加'};
+const turnKindLabels={act:'操作',inspect:'查看',web:'联网',progress:'进度',wait:'等待',finish:'完成',ask:'提问',error:'异常',supplement:'追加'};
 function turnKind(kind) {return turnKindLabels[kind]||kind||'操作';}
 const openTurns=new Set();
 function trajectoryView(turns,prefix) {

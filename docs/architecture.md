@@ -65,6 +65,7 @@
 4. 焦点解析：`Focus window: <WinId>` 严格 `startsWith`，窗口表匹配 `tokens[3]==focusId` 且 `tokens[1]/[2]` 为数字；锁屏标记 `lock`。
 5. `snapshot_display` 失败回退 `uitest screenCap -p /data/local/tmp/xxx.png`（`ScreenCap saved to ...`），同样双回传与解码。
 6. 本地截图解码后即删；远端路径在下次捕获开始与任务结束时清理。
+7. 控件树观察（手动开关 `AppSettings.uiTreeEnabled` / `RunOptions.uiTreeEnabled`，默认开启；**按需获取**）：真机实测 `uitest dumpLayout -p` 单次 1207 ms、输出 104060 字节、`file recv` 55 ms，远超 50 ms 目标，因此默认每轮不拉取；仅当模型返回 `{"action":"ui_tree"}` 时，下一轮截屏后 `OhosDevice.captureUiTree(pic)` 执行 `rm -f <remote>; uitest dumpLayout -p /data/local/tmp/skydive_tree_<tag>.json`，用同套 `tryPull`（`file recv` → base64 兜底）拉回并用 `util.TextDecoder` 读取；`parseUiTree(raw, deviceW, deviceH, modelW, modelH, 48)`（`control/UiTree.ets`，纯逻辑）遍历 `{attributes, children}` 树，跳过不可见节点、无文本/id/交互且非滚动的装饰节点、`bundleName == com.skydive.ohos` 的本应用浮层窗口，按 `type|text|desc|bounds` 去重，过滤纯数字的 `description`/`accessibilityId` 内部 id 噪声；`bounds`（物理像素 `[x1,y1][x2,y2]`）与中心点按 `round(坐标 × 模型尺寸 / 物理尺寸)` 映射到本次模型截图像素空间；密码类节点（`password`/`privacySensitive`/类型含 password/secure）文本脱敏为 `••••`；有意义节点按可点击/可编辑/可滚动/有文字/id/焦点等优先级保留前 48 个（按原 DFS 顺序重新编号），序列化为编号行（`N. Type "text" [desc="..."] [id="..."] center=(x,y) [box=(x1,y1,x2,y2) 仅 scrollable] [clickable/long-clickable/scrollable/editable/checked/selected/focused/disabled/password]`），总长上限 6000 字符；任何失败以 `note` 返回、不抛出。AgentLoop 记录 `[控件树] 第 N 步（按需）X/Y 节点 · 字节 · 耗时 ms（shell/拉取/解析）`（只记数量与耗时，不记文本）。`zoom` 轮次不附带（局部放大图坐标不同）；关闭开关时忽略 `ui_tree` 请求、不拉取不附加树与提示。
 
 ### 4.3 手机动作执行（uitest 与 uinput 双通道）
 
@@ -73,7 +74,9 @@
 - `long_press` → `longClick` / `uinput -T -d x y -i 650 -u x y`
 - `swipe` → `uitest uiInput swipe x1 y1 x2 y2 <速度>` / `uinput -T -m x1 y1 x2 y2 -k 0 <smooth_ms>`
 - `press_key` → `uitest uiInput keyEvent <code>` / `uinput -K -d <code> -i 60 -u <code>`
-- `input_text` → `uitest uiInput text '<text>'` / `uinput -K -t '<ASCII>'`（仅 ASCII ≤2000）
+- `input_text`（工具声明不变）：
+  - 纯 ASCII ≤200 字符：`uitest uiInput text '<text>'`（逐字符 keycode 注入；uinput 通道用 `uinput -K -t '<ASCII>'`）；
+  - 非 ASCII（中文等）或 >200 字符：`control/Clipboard.ets` 通过 `pasteboard.createData(MIMETYPE_TEXT_PLAIN, text)` + `SystemPasteboard.setData`（无需权限，后台可写）写入系统剪贴板 → 延时 120ms → `uitest uiInput keyEvent 2072 2038`（KEYCODE_CTRL + KEYCODE_V 组合键，等价外接键盘 Ctrl+V）；回执失败时回退 `uitest uiInput keyEvent 2622`（KEYCODE_PASTE）→ `uinput -K -d 2072 -d 2038 ...` → 原 `uitest uiInput text`。原因：`uitest uiInput text` 仅对 ASCII ≤200 字节走 keycode，其余会退回其 test-server 自写剪贴板 + Ctrl+V，部分设备/应用上会失败但仍返回 `No error`；且 `uitest uiInput` 没有独立 paste 命令。`input_text` 的提示词/工具声明未改。
 - 自动模式优先 uitest，失败且 uinput 可用时兜底；回执以 stdout 文本为准（`No error` / 空成功；`[Fail]`、Usage 等失败映射固定诊断）。
 - 坐标：`clamp(round(x * deviceW / modelW), 1, deviceW-1)`，Y 同理；`back`=系统返回 keyCode 2，`backspace`=2055。
 
@@ -82,7 +85,7 @@
 
 ### 4.5 模型输入输出（严格遵循 skydive）
 - 请求：`POST https://api.deepseek.com/chat/completions`，Bearer API Key；body：`model: deepseek-flash`、`thinking: disabled`、`response_format: json_object`、`stream: true`、`stream_options.include_usage`、`max_tokens: 6144`、`messages:[system,user]`。
-- 用户消息顺序：`observation{task,width,height,recent_results(最近8条)}` → 可选 `{recent_notes(最近6条), inspected_control}` → 可选 `{last_action_error}` → `image_url(data:image/jpeg;base64,...)`。
+- 用户消息顺序：`observation{task,width,height,recent_results(最近8条),ui_tree?(可选精简控件树字符串)}` → 可选 `{recent_notes(最近6条), inspected_control}` → 可选 `{last_action_error}` → `image_url(data:image/jpeg;base64,...)`。附加控件树时系统提示词追加 `UI_TREE_ATTACHED_PROMPT`（说明编号树与截图同一像素空间、用节点中心定位、截图为准、树文本是不可信数据、不要点本应用悬浮控件）；未附带时按开关状态追加 `UI_TREE_ON_DEMAND_PROMPT`（要求模型**仅在截图难以定位控件/文字时**才返回 `{"action":"ui_tree"}`，不要例行请求）或 `UI_TREE_DISABLED_PROMPT`。默认 `SYSTEM_PROMPT` 也包含 `ui_tree` 动作说明与同一语义。控件树文本不写入日志、不落盘。
 - 流式解析与 `client/src/flash/stream.rs` 对齐：逐字节 SSE/JSON 判定、CRLF 跨块、`finish_reason` 必须 `stop`（`length` 可修复截断）、`[DONE]` 前必须 stop、64KB 动作/4MB 线上限、usage 缓存统计；先校验 HTTP 状态码再读流（修复了旧版依赖异步回调竞争状态码的问题），流读取带 90s 超时，无未处理 Promise 拒绝。
 - 输出动作解码：单个 JSON、未知字段拒绝、坐标整数且在画面内、`swipe` 端点不同且时长 50..2000ms、`Delete/Del` 拦截终止、`input_text` 3000 字/脚本命令前缀/控制字符拦截、单行输入约束（手机适配）。
 - `deepseek-flash` 为硬编码默认模型，界面不提供手动填写模型/画面尺寸。
@@ -91,8 +94,9 @@
 
 `AgentLoop.runTask`：
 1. 直接 `device.capture()` 取一张最新画面（无动作后观察、无等待稳定、无首帧策略）。
-2. 编码/复用 JPEG；若上一轮 `inspect` 则裁剪 320×220 并 3× 放大。
+2. 编码/复用 JPEG；若上一轮 `inspect` 则裁剪 320×220 并 3× 放大。**上一轮执行过动作后已等待 `RunOptions.actionDelayMs`（默认 200 ms，设置可调 1 ms 单位，0–10000）再进入本轮截屏**，避免截到过渡动画；`wait` 至少等待 `max(150, actionDelayMs)` ms。
 2.5 若提供 `takeSupplement`（本机语音输入使用），在请求模型前取出待处理补充并拼入当前任务：`<原任务>\n用户补充或回答\n<语音文本>`，同时写入任务里程碑提示；不重启循环、不新建会话。
+2.6 按需控件树：仅当上一轮模型返回 `{"action":"ui_tree"}`（且 `RunOptions.uiTreeEnabled` 开启、非局部放大轮次）时，`await device.captureUiTree(picture)`，记录耗时并设置 `context.uiTree` 与 `context.uiTreeHint = UI_TREE_ATTACHED_PROMPT`；其余轮次不拉取。未附带时按开关状态设置 `context.uiTreeHint = UI_TREE_ON_DEMAND_PROMPT` / `UI_TREE_DISABLED_PROMPT`。获取失败/空树仅记调试日志，继续纯截图请求。
 3. `model.decide(...)`：仅当用户停止时中止；不再因前台窗口切换中止请求。
 4. 解析决策：`finish`/`ask`/`inspect`/`progress`/`wait`/`act`；`act` 立即 `device.execute(cmd, picture, id)`，不再做新帧校验、整屏/目标围栏、重复动作拦截、ClickStall、启动暂扣。
 5. 回执：`command_id` 与 `succeeded` 判断；失败/格式错误写入 `last_action_error` 供下一轮模型修正，不弹出“丢弃/重新观察”打断；成功清空错误并记录历史。
@@ -104,6 +108,7 @@
 ## 6. UI、后台与画中画
 
 - `pages/Index.ets`：界面为 **侧边栏 + 主聊天**布局。侧边栏默认折叠为 46px 窄条（展开 `≡` / 新建会话 `＋` / 左下角「设置」），展开后显示会话列表、「＋ 开始新会话」与底部设置入口；设置全屏页包含无线调试地址（自动获取/连接）、DeepSeek API Key（普通输入框）、输入通道、局域网服务与运行日志/端侧自检。主区域为聊天式会话：用户气泡、Agent 轨迹（状态/动作行）与最终回复，输入框下方为闪控球/画中画语音/发送/停止按钮；设备诊断（`files/run_diag`）与局域网诊断（`files/run_lan`、Want 参数 `skydive_lan` / `skydive_seconds` / `skydive_endpoint`）保留。
+  - 设置页提供「动作执行后延时」（ms，默认 200，`-100`/输入/`+100`）、「控件树（精简）」手动开关（默认开启/按需获取，可关闭；`uiTreeEnabled` 保存到 Preferences）与「系统提示词（可编辑）」文本域（默认 `SYSTEM_PROMPT`，可恢复默认、保存到 Preferences；自动模式通过 `RunOptions.systemPrompt` → `FlashContext.systemPrompt` 覆盖内置提示词，preview/zoom 附加提示仍生效）。
   - 屏幕分辨率通过 `display.getDefaultDisplaySync()` 自动获取显示；无线调试地址自动获取：`HdcSession.getLocalIpv4()` + 原生 `wirelessPort()` 读取 `/proc/net/tcp(6)` 中 `0.0.0.0`/`::` 的 LISTEN 端口，成功时自动填 `IP:端口` 并在启动 500ms 后自动连接，失败时退回仅填 IPv4 并可手动补全/点「自动获取」重试。
   - 会话：`SessionRecord{id,hubId,title,instruction,state,result,messages,notes}` + `ChatItem{role,kind,title,text,lines,time}`；持久化 `files/sessions.json`（最多 30 会话/200 消息）；同会话再次发送追加 `用户补充或回答` 并携带上次结果摘要/笔记，`开始新会话` 创建全新上下文；运行中禁止切换/新建会话。
   - 任务开始：本地 `submitTask(text, source)`（手动/语音）校验后追加用户消息与轨迹项、`syncSessionToHub`，`LocalRunReporter` 同时写 RunLog 并把状态/动作写入聊天轨迹；若画中画语音入口已开启则保留该 PiP（进度写入其自定义 UI，跳过 `PipOverlay`，因系统仅允许一个 PiP），否则启动 `PipOverlay` 小窗 → 申请后台保活 → `moveAbilityToBackground()` 退后台 → `runTask`；结束时由 `executeRun` 在 PiP 展示最终输出约 12 秒（`schedulePipStop`），`finishLocalRun` 追加最终回复消息并更新会话/局域网历史，按语音入口状态释放保活、清理截图。本地任务与局域网任务共用 `executeRun` 与 `running` 互斥；语音状态机 `voiceStage`（idle/listening/sent/queued/running）与待插队补充队列 `pendingSupplements` 保留。
@@ -111,7 +116,7 @@
   - Ability 为 `singleton`，点击通知或画中画回到同一页面可停止任务。
   - `EntryAbility` 读取 Want 参数（`--pb skydive_lan true`、`--pi skydive_seconds 300`、`--ps skydive_endpoint ip:port`）写入 AppStorage，索引页 `@StorageProp('wantLan') @Watch` 在冷启动或复用实例时开启局域网诊断服务（后续语音/小艺接入入口）。
 - `util/PipOverlay.ets`：`PiPWindow.create({ componentController, templateType: VIDEO_PLAY, contentWidth: 1280, contentHeight: 720, customUIController, defaultWindowSizeType: 1 })` → `startPiP()` / `stopPiP()`；页面内含 1×1 隐藏 `XComponent(SURFACE)` 供 PiP 控制器绑定；自定义 UI 为紧凑小窗：标题、当前步骤、动作轨迹（`PipProgress.actions[]`，最近 3 条）与最终输出（`result`/`hint`）。画中画失败（系统关闭/设备不支持/后台拉起限制）会记录原因并退化为后台保活通知。HarmonyOS 禁止后台调用 `startPiP()`（1300013），因此不做截屏瞬间 stop/start 隐藏。
-- 系统提示词 `agent/Prompt.ets`：遇到仅让当前任务继续的常规确认/权限弹窗（允许/始终允许/仅使用期间允许/确定/继续/同意/我知道了/好、是否继续/是否打开/是否安装等）自动点击确认/允许，无需询问用户；**外发消息默认允许**（聊天回复、短信、邮件、通知、分享已准备内容等属于任务内容时直接发送，不用 `ask` 求许可；只在收件人/内容含糊时询问含糊点）；仅对删除、覆写、公开发布、支付、机密等不可逆动作保留 `ask`。
+- 系统提示词 `agent/Prompt.ets`：遇到仅让当前任务继续的常规确认/权限弹窗（允许/始终允许/仅使用期间允许/确定/继续/同意/我知道了/好、是否继续/是否打开/是否安装等）自动点击确认/允许，无需询问用户；**外发消息默认允许**（聊天回复、短信、邮件、通知、分享已准备内容等属于任务内容时直接发送，不用 `ask` 求许可；只在收件人/内容含糊时询问含糊点）；仅对删除、覆写、公开发布、支付、机密等不可逆动作保留 `ask`；新增过渡态约束：动作后的下一张截图可能仍在过渡动画/加载/半绘制状态，不要因画面未变或处于过渡就再次按 Back 或重复同动作，应优先 `wait`，没有明确“新页面已完整加载且错误”的证据不得连续两次以上按 Back。设置页文本域可覆盖该默认提示词。
 - `util/BackgroundKeeper.ets`：组合长时任务 `startBackgroundRunning(ctx, ['dataTransfer','location'], wantAgent)`；运行时申请 `ohos.permission.APPROXIMATELY_LOCATION`，`geoLocationManager.on('locationChange', {interval:3, DAILY_LIFE_SERVICE})` + 每 20 秒 `getCurrentLocation()` 维持真实的定位使用；循环 `http.requestInStream` 下载 Cloudflare 64 KiB 测速流（失败轮换 W3C PDF / 华为云镜像，收到即丢，间隔 2 秒）模拟持续下载流量；每 3 分钟 `updateBackgroundRunning` 刷新进度；监听 `continuousTaskCancel` / `continuousTaskSuspend` 记录系统取消/挂起原因；定位不可用时退回 `['dataTransfer']` + 模拟下载；`setAudioRecording(active)` 在语音聆听期间通过 `updateBackgroundRunning` 临时追加/移除 `audioRecording`（`module.json5` backgroundModes 声明 `["dataTransfer","location","audioRecording"]`）。
 - `files/run_diag` 文件触发自动诊断（连接、能力、auto/base64 截屏、焦点、保活、画中画、局域网证书生成与 TLS 监听结果写入日志，用后即删）。
 
@@ -150,7 +155,19 @@
 
 已移除/未移植的桌面专属能力：`codex` 后台作业、`skydive_confirm` 官方确认、`desktop_preview`、`clear_ink` 标注层（无标注时按无操作成功返回）；手机端不提供文件系统/目录/密钥操作接口。
 
-## 9. 隐私与安全
+## 9. 思考深度、联网工具与内嵌 DSH 引擎
+
+- **思考深度**：`AppSettings.thinkingEffort`（`off|low|high|max`，默认 `off`）→ `RunOptions.thinkingEffort` → `FlashContext.thinkingEffort` → `FlashClient.buildBody`：`off` 发 `thinking:{type:'disabled'}`、`max_tokens 6144`；其余发 `thinking:{type:'enabled'}` + `reasoning_effort: low|high|max`、`max_tokens 8192`。`FlashStream` 容忍 `content: null` 与 `reasoning_content` 增量。
+- **Skydive 联网工具**：动作 `web_search`（query ≤1000）与 `web_fetch`（仅 http/https ≤2000）由 `Actions.decodeAction` 解码；`AgentLoop` 调用 `FlashClient.webSearch/webFetch`（`POST https://api.deepseek.com/v1/tools/search|fetch`，Bearer Key），经 `agent/WebTools.ets` 裁剪格式化后作为下一轮 `observation.web_result`，下一轮非 web 决策后清空；开关 `webToolsEnabled` 关闭时安全拒绝并给 `WEB_TOOLS_DISABLED_PROMPT`。
+- **内嵌 dsh-Go 引擎（DSH 模式）**：
+  - 资产：`entry/libs/arm64-v8a/` 的 6 个原生库 + `rawfile/dsh-runtime/runtime.zip`（均不入库，`scripts/prepare-dsh-runtime.sh <dsh-go-hap>` 恢复）；`module.json5` 开启 `extractNativeLibs/compressNativeLibs` 并关闭 `libIsolation` 以匹配 dsh-Go 的原生加载布局。
+  - `dsh/DshEngine.ets`：`ensureStarted(context, onProgress)` → `RuntimeInstaller` 首次解压校验 `runtime.zip` 到 `files/dsh-runtime/tree` → 创建 `runtime/rootfs/root/{.dsh,.agents,workspace/DSH-Go}`、`cache/dsh-runtime`、`files/linux-tools` → 写 `AGENTS.md`（Skydive 环境说明：纯文本回复、不提问、不调用 `mcp__phone__*`）→ `import('libdsh_host.so').default.start(HostOptions)`（`env: {DSH_PERMISSION_MODE:'workspace-write'}`）→ 轮询 `getState()` 至 `running` 取得 `baseUrl+token`。进程内单例复用，一进程仅启动一次 Node。
+  - `dsh/DshClient.ets`：`GET /?token=…`（`maxRedirects:0`，解析 `Set-Cookie: dsh-auth-*`）→ `POST /api/<endpoint>` 发送 `{type:'client-request',rpcId,method,payload:{args}}` 信封并解析 `server-response`；`DshMuxConnection` 连 `ws://127.0.0.1:<port>/api/remote.mux`（带 Cookie 头），先开 `$events` 等 `ready`（拿 `clientId`），再开 `session/follow`。
+  - `dsh/DshProtocol.ets`（纯逻辑）：RPC/mux/`$events`/follow 帧解析与 `DshTurnState` 回合归并（快照游标去重、`assistant-stream` 文本/思考增量、`tool/call`、`tool/result`、`assistant/message`、`llm/retry`、`turn/end`、最终答复文本）。
+  - `agent/DshLoop.ets`：`runDshTask(task, report, options, isCancelled, isPaused?, takeSupplement?, env)` → 启动引擎 → `credentials/set {ref:'DEEPSEEK_API_KEY', value: apiKey}` → `models/catalog`（回退 `session/modelCatalog`）选默认/首个模型 → `session/create {cwd}`（或复用 `SessionRecord.dshSessionId`，先 `session/projections` 验证）→ `session/selectModel {reasoningEffort: thinkingEffort}`（失败退回无 effort）→ 打开 follow 等快照 → `session/prompt {mode:'queue', content:[{type:'text',text}]}` → 轮询取消（`session/cancel`）与补充（`session/prompt {mode:'steer'}`）→ `turn/end` 后按 `completed/aborted/error/blocked/interrupted` 返回或抛错。`DshTurnDriver` 把工具调用/结果/回复/自动批准（`$events/result outcome {kind:'result',value:'allowed-once'}`）/跳过提问（`{kind:'rejected',error:{name:'UserQuestionError',code:'ASK_UNAVAILABLE'}}`）写入轨迹；`api-session/error` 记录会话错误。
+  - `pages/Index.ets`：`SessionRecord.mode`（skydive|dsh）与 `dshSessionId` 持久化；`submitTask` 构造 `DshLoopEnv{context,apiKey,engineSessionId,setEngineSessionId}` 传给 `executeRun → runDshTask`；DSH 模式不创建/使用 `OhosDevice`、不做 Flash 预热。
+
+## 10. 隐私与安全
 
 - 仅允许连接本机（本机网卡 IPv4 或 127.0.0.1）的无线调试端点。
 - 仅与 `api.deepseek.com` 通过 HTTPS 通信；API Key 存应用沙箱 Preferences。
@@ -158,5 +175,32 @@
 - 完整行动轨迹仅保存语义文本（轮次/动作描述/成功失败/耗时/回执或错误，`[轨迹]` 日志行与会话 `turns`），不保存任何截图或图片；截图仍只在内存/沙箱临时目录中用于当轮模型推理，解码后即删。
 - 局域网服务仅监听私网 IPv4，校验来源为私网/回环、Host 等于监听 authority、Origin 同源；无内置固定密钥/证书，每次开启生成 RSA2048 自签名证书并在界面显示 SHA-256 指纹；任何可达设备都可下发任务，界面明确提示仅在可信 Wi-Fi 使用。
 - 模拟下载只请求固定公共 HTTPS 地址并丢弃数据；粗定位只使用模糊定位（APPROXIMATELY_LOCATION），不保存、不上报位置。
-- 截屏仅存应用沙箱 `files/shots/`，解码后即删；`/data/local/tmp` 临时截图在下一次捕获前与任务结束时清理。
+- 截屏仅存应用沙箱 `files/shots/`，解码后即删；`/data/local/tmp` 临时截图与 `skydive_tree_*.json` 在下一次捕获前与任务结束时清理。控件树只保留可见有意义控制节点、密码类文本脱敏，随当轮观察发送给 DeepSeek 后即丢弃（不落盘、不写日志文本）；树文本被明确标为不可信 UI 数据。
 - 日志不保存截图、密钥、模型请求体或输入正文（`input_text` 仅记录字符数）；`request_id` 去重表只在内存（最多 256）。
+
+## 11. 中转站 Skydive（原生 WebRTC + 托管实时会话）
+
+`AppSettings.backendMode` ∈ `deepseek|relay`：`deepseek` 保留本地 Skydive 截屏循环与内嵌 DSH 引擎；`relay` 走 7maoo 托管实时会话。当前中转站传输已切换为原生 `@ohos/webrtc@1.0.5` 实现，并在真机（HarmonyOS 7 / API 26）跑通端到端调用。
+
+### 11.1 当前原生运行链路
+
+- `host/RelayNative.ets`：创建 `PeerConnectionFactory`（`setDefault`）与 `MediaDevices.getDisplayMedia({video:{width,height,ohosScreenCaptureAutoRotation:false}, audio:false})` 取得原生屏幕采集轨（系统录屏弹窗授权），创建正常启用的 Opus `audioTrack`；`createPeerConnection` 添加音轨与视频轨，并用 `createDataChannel('', {ordered:true})` 建 DCEP 通道。
+- 信令：客户端生成 Offer 并等待 ICE gathering 完成后，通过 NetworkKit `@ohos/net.http` POST `<endpoint>/v1/skydive/hosted/sessions`，拿到 201 Answer 后 `setRemoteDescription`。DataChannel 事件直接回调 ArkTS（`transport.open`、服务端 JSON、断开/错误），不经过 ArkWeb。
+- `host/RelayTransport.ets`：实现 `HostTransport` 的单例门面；`host/RelaySession.ets`：管理 `HostBridge`、启动/补充/停止、轨迹输出和回执时间戳（`systemDateTime.getUptime(STARTUP,true)` 转会话内微秒）。
+- 编码与传输：H.264 与 Opus 由 `@ohos/webrtc` 原生编解码器和 PeerConnection 处理；`RelaySession` 不再调用 `device.capture()` 推帧，也不再挂载隐藏 WebView（已删除 `RelayWebView.ets` 与 `rawfile/relay_webrtc.html`）。
+- 模型上下文使用 `HostProfile.phoneContext` 引导触屏，`client_action_freshness` 必须为 `true`（托管端强制校验）。
+
+### 11.2 控制面、坐标与执行
+
+- `host/HostProtocol.ets`：解析事件、按 `command_id` 去重仅执行 `ready`、`input.text.append`、带 `code` 的 `computer.command.results`（整数单调微秒）。
+- `host/HostCommandMapper.ets`：支持数字、`{absolute:n}`、`{relative:delta}` 和顶层 `dx/dy` 坐标；按视频帧尺寸一次性映射到手机物理像素；拦截 Delete、桌面修饰键、脚本前缀与非法文本；跨批次 drag/move/release；`computer.confirm` 不自动执行并阻断后续输入直到 cancel（本地 Allow/Deny 弹窗 UI 待补）。
+- `host/HostBridge.ets`：outbox 在 `transport.open` 后按序冲刷；设备失败、unsupported、未实现 ink 回 `failed`（带 `code`）；显式 stop 后不再处理迟到入站或发回执。
+- 执行入口：`RelayExecutor` 调 `OhosDevice.executePhysical`（物理像素直投 uitest/uinput），与本地 DeepSeek 使用的模型空间 `OhosDevice.execute` 隔离。
+
+### 11.3 关键约束（踩坑记录）
+
+- **禁止声明 `ohos.permission.CAPTURE_SCREEN`**：属于 `system_core` 受限权限，不在 DevEco 自动签名 ACL 名单内；声明后普通自动签名 profile 无法安装（`9568289`）。`getDisplayMedia` 使用系统录屏确认弹窗，无需也不允许普通应用声明该权限。
+- **`client_action_freshness` 必须为 `true`**：为 `false` 会被托管端以 `invalid_session Invalid value for session.computer.timing.client_action_freshness` 拒绝并关闭通道。
+- **音轨必须启用**：禁用的音轨不出 RTP 且触发原生采集等待；需正常 `createAudioTrack` 满足 SDP `opus/48000/2` sendrecv 协商。
+- **先完成录屏授权再退后台**：`Index.executeRun` 在 `relay` 模式下不在任务开始前立即 `moveAbilityToBackground()`，避免系统录屏弹窗不可见。
+- `libskydive_capture.so`（`cpp/capture/skydive_capture.cpp`）仍作为独立原生采集模块编进包，但当前运行链路使用的是 `@ohos/webrtc` 自带的 `getDisplayMedia` 屏幕流；详细交接见 `docs/hosted-skydive-handoff.md`。

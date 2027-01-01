@@ -16,6 +16,11 @@ import { Failure, QuestionError, RunBook, RunReport, StoppedError, TrajectoryTur
 import { Zoom } from './Zoom';
 import { encodeRgbJpeg } from '../control/ImageTools';
 import { OhosDevice } from '../control/OhosDevice';
+import { UiTreeResult } from '../control/UiTree';
+import {
+  UI_TREE_ATTACHED_PROMPT, UI_TREE_DISABLED_PROMPT, UI_TREE_ON_DEMAND_PROMPT, WEB_TOOLS_DISABLED_PROMPT, WEB_TOOLS_PROMPT
+} from './Prompt';
+import { WebToolOutcome, webError } from './WebTools';
 import { RgbImage } from './Image';
 
 export const FOCUS_ABORT_MESSAGE = '前景窗口已切换';
@@ -61,6 +66,16 @@ function nextCommandId(): string {
 export class RunOptions {
   mode: string = 'auto'; // auto | preview
   maxTurns: number = 512;
+  /** Wait after each executed action before the next screenshot (milliseconds). */
+  actionDelayMs: number = 200;
+  /** Editable system prompt; empty means use the built-in default. */
+  systemPrompt: string = '';
+  /** Manual switch: attach a compact UI control tree to each observation. */
+  uiTreeEnabled: boolean = true;
+  /** Skydive thinking depth: off | low | high | max. */
+  thinkingEffort: string = 'off';
+  /** Allow web_search / web_fetch actions in Skydive mode. */
+  webToolsEnabled: boolean = true;
 }
 
 function clockNow(): string {
@@ -80,6 +95,8 @@ export async function runTask(task: string, device: OhosDevice, model: FlashClie
   const attempts = new FailureCounter();
   let inspect: InspectPoint | null = null;
   let encoded: EncodedFrame | null = null;
+  let treeRequested = false;
+  let webResultText = '';
   const ensureRunning = (): void => {
     if (isCancelled()) {
       throw new StoppedError();
@@ -98,6 +115,14 @@ export async function runTask(task: string, device: OhosDevice, model: FlashClie
     attempts.increment();
     book.setActionError(failure.toErrorInfo(cmd, attempts.count));
     report.debug(`反馈给 DeepSeek · ${failure.code} · ${failure.detail}`);
+  };
+  // Wait after an action so the next screenshot is not taken mid-transition.
+  const settleAfterAction = async (): Promise<void> => {
+    const delay = options.actionDelayMs;
+    if (delay > 0) {
+      await sleep(delay);
+    }
+    ensureRunning();
   };
   // Semantic trajectory entry for each round (no screenshots/images).
   const emitTurn = (turnNo: number, kind: string, action: string, ok: boolean, elapsedMs: number,
@@ -154,6 +179,30 @@ export async function runTask(task: string, device: OhosDevice, model: FlashClie
       }
       inspect = null;
     }
+    // Compact UI control tree (same pixel space as the screenshot), fetched
+    // only on demand: after the model asks for it with {"action":"ui_tree"}
+    // (and only while the manual switch is enabled).
+    let treeText = '';
+    if (options.uiTreeEnabled && zoom === null && treeRequested) {
+      treeRequested = false;
+      const treeStart = Date.now();
+      let tree: UiTreeResult | null = null;
+      try {
+        tree = await device.captureUiTree(picture);
+      } catch (e) {
+        tree = null;
+        report.debug(`[控件树] 获取异常：${(e as Error).message}`);
+      }
+      const treeMs = Date.now() - treeStart;
+      if (tree !== null) {
+        if (tree.ok && tree.text.length > 0 && tree.kept > 0) {
+          treeText = tree.text;
+          report.debug(`[控件树] 第 ${turn + 1} 步（按需）${tree.kept}/${tree.total} 节点 · ${tree.bytes} 字节 · 耗时 ${treeMs} ms（shell ${tree.shellMs} ms · 拉取 ${tree.pullMs} ms · 解析 ${tree.parseMs} ms）`);
+        } else {
+          report.debug(`[控件树] 第 ${turn + 1} 步（按需）未附带（${tree.note.length > 0 ? tree.note : '无可用节点'}）· 耗时 ${treeMs} ms`);
+        }
+      }
+    }
     // Voice interjection ("插队"): fold new user text into the running task
     // without restarting the loop or opening a new session.
     if (takeSupplement !== undefined) {
@@ -174,6 +223,18 @@ export async function runTask(task: string, device: OhosDevice, model: FlashClie
     context.zoom = zoom;
     context.notes = notes;
     context.actionError = book.actionError();
+    context.systemPrompt = options.systemPrompt;
+    context.thinkingEffort = options.thinkingEffort;
+    context.webResult = webResultText;
+    context.webHint = options.webToolsEnabled ? WEB_TOOLS_PROMPT : WEB_TOOLS_DISABLED_PROMPT;
+    if (treeText.length > 0) {
+      context.uiTree = treeText;
+      context.uiTreeHint = UI_TREE_ATTACHED_PROMPT;
+    } else if (!options.uiTreeEnabled) {
+      context.uiTreeHint = UI_TREE_DISABLED_PROMPT;
+    } else {
+      context.uiTreeHint = UI_TREE_ON_DEMAND_PROMPT;
+    }
     let resultDecision: Decision | null = null;
     let metrics: Metrics | null = null;
     let inferError: Error | null = null;
@@ -213,6 +274,9 @@ export async function runTask(task: string, device: OhosDevice, model: FlashClie
     const decision = resultDecision as Decision;
     report.debug(`首段正文 ${timing.first_content_ms} ms · 决策 ${timing.total_ms} ms`);
     report.timing(`首字 ${timing.first_content_ms} ms  ·  决策 ${timing.total_ms} ms`);
+    if (decision.kind !== 'web_search' && decision.kind !== 'web_fetch') {
+      webResultText = '';
+    }
 
     if (decision.kind === 'finish') {
       emitTurn(turn + 1, 'finish', '完成任务', true, 0, decision.text);
@@ -229,6 +293,48 @@ export async function runTask(task: string, device: OhosDevice, model: FlashClie
       history.push(`Inspect requested at (${decision.x},${decision.y})`);
       continue;
     }
+    if (decision.kind === 'ui_tree') {
+      if (!options.uiTreeEnabled) {
+        log('模型请求控件树，但控件树已关闭');
+        emitTurn(turn + 1, 'inspect', '请求控件树（已关闭）', false, 0, '');
+        history.push('Control tree is disabled by the user; rely on the screenshot.');
+        continue;
+      }
+      treeRequested = true;
+      log('模型请求控件树，下一轮附带');
+      emitTurn(turn + 1, 'inspect', '请求控件树', true, 0, '');
+      history.push('Control tree requested; it will be attached to the next observation.');
+      continue;
+    }
+    if (decision.kind === 'web_search' || decision.kind === 'web_fetch') {
+      const isSearch = decision.kind === 'web_search';
+      const target = decision.text;
+      const clippedTarget = target.length > (isSearch ? 50 : 70) ?
+        `${target.substring(0, isSearch ? 50 : 70)}…` : target;
+      const label = isSearch ? `联网搜索 · ${clippedTarget}` : `打开网页 · ${clippedTarget}`;
+      if (!options.webToolsEnabled) {
+        log('模型请求联网工具，但联网工具已关闭');
+        emitTurn(turn + 1, 'web', `${label}（已关闭）`, false, 0, '联网工具已关闭');
+        history.push('Web tools are disabled by the user; rely on the screenshot and other actions.');
+        continue;
+      }
+      report.status(isSearch ? '联网搜索中…' : '正在读取网页…');
+      const webStarted = Date.now();
+      let outcome: WebToolOutcome;
+      try {
+        outcome = isSearch ? await model.webSearch(target) : await model.webFetch(target);
+      } catch (e) {
+        outcome = webError(decision.kind, target, `联网工具异常：${(e as Error).message}`);
+      }
+      ensureRunning();
+      const webElapsed = Date.now() - webStarted;
+      webResultText = outcome.text;
+      report.action(label, outcome.ok, webElapsed);
+      emitTurn(turn + 1, 'web', label, outcome.ok, webElapsed, outcome.text);
+      log(`联网工具 · ${decision.kind} · ${outcome.ok ? '成功' : '失败'} · ${webElapsed} ms · ${outcome.text.length} 字符`);
+      history.push(`Web tool ${decision.kind} ${outcome.ok ? 'completed' : 'failed'}; its result is attached as web_result for the next decision.`);
+      continue;
+    }
     if (decision.kind === 'progress') {
       book.progress(decision.step, decision.note);
       report.status(decision.step);
@@ -239,7 +345,9 @@ export async function runTask(task: string, device: OhosDevice, model: FlashClie
     if (decision.kind === 'wait') {
       log('模型请求等待，稍后重新截屏');
       emitTurn(turn + 1, 'wait', '等待界面刷新', true, 0, '');
-      await sleep(150);
+      const waitMs = options.actionDelayMs > 150 ? options.actionDelayMs : 150;
+      await sleep(waitMs);
+      ensureRunning();
       continue;
     }
     const cmd = decision.cmd as Cmd;
@@ -265,12 +373,14 @@ export async function runTask(task: string, device: OhosDevice, model: FlashClie
       report.action(labelOf(cmd), false, elapsedErr);
       emitTurn(turn + 1, 'act', description, false, elapsedErr, failure.detail);
       feedback(failure, cmd);
+      await settleAfterAction();
       continue;
     }
+    const actionElapsed = Date.now() - dispatch;
     ensureRunning();
+    await settleAfterAction();
     const ok = receipt.command_id === id && receipt.status === 'succeeded';
     book.receipt(cmd, ok);
-    const actionElapsed = Date.now() - dispatch;
     report.action(labelOf(cmd), ok, actionElapsed);
     log(`回执 · ${receipt.status} · 输入 ${actionElapsed} ms · 本步 ${Date.now() - stepStart} ms`);
     if (!ok) {

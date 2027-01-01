@@ -33,6 +33,9 @@ export function kindLabel(kind: string): string {
   if (kind === 'inspect') {
     return '查看';
   }
+  if (kind === 'web') {
+    return '联网';
+  }
   if (kind === 'progress') {
     return '进度';
   }

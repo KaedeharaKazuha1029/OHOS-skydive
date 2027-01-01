@@ -121,4 +121,22 @@ export class AppSettings {
   hdcPort: number = 18710;
   shortSide: number = 720;
   maxTurns: number = 512;
+  /** Wait after each executed action before the next screenshot (milliseconds). */
+  actionDelayMs: number = 200;
+  /** Editable system prompt; empty string means use the built-in default. */
+  systemPrompt: string = '';
+  /** Manual switch: attach a compact UI control tree to each observation. */
+  uiTreeEnabled: boolean = true;
+  /** Skydive thinking depth: off | low | high | max. */
+  thinkingEffort: string = 'off';
+  /** Allow web_search / web_fetch tools in Skydive mode. */
+  webToolsEnabled: boolean = true;
+  /** Main page agent mode: skydive | dsh. */
+  agentMode: string = 'skydive';
+  /** Two backend families: deepseek (on-device Skydive / DSH) | relay (hosted Skydive). */
+  backendMode: string = 'deepseek';
+  /** API key for the hosted Skydive relay (7maoo), separate from the DeepSeek key. */
+  relayKey: string = '';
+  /** Base URL of the hosted Skydive relay. */
+  relayEndpoint: string = 'https://api.7maoo.com';
 }

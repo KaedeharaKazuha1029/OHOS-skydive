@@ -60,6 +60,36 @@ export function uiText(text: string): string {
   return `uitest uiInput text ${shQuote(text)}`;
 }
 
+/**
+ * `uitest uiInput text` only injects per-character key events for printable
+ * ASCII up to 200 bytes; everything else falls back to its own test-server
+ * clipboard + Ctrl+V, which is unreliable on some devices/apps. For those
+ * texts we set the clipboard ourselves via Pasteboard and inject the paste
+ * shortcut / paste key.
+ */
+export function needsClipboardPaste(text: string): boolean {
+  if (text.length > 200) {
+    return true;
+  }
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x20 || c > 0x7e) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Ctrl+V chord: KeyCode CTRL=2072, V=2038 (uitest treats two IDs as a chord). */
+export function uiPasteShortcut(): string {
+  return 'uitest uiInput keyEvent 2072 2038';
+}
+
+/** Semantic PASTE key: KeyCode PASTE=2622. */
+export function uiPasteKey(): string {
+  return 'uitest uiInput keyEvent 2622';
+}
+
 export function uiKeyEvent(codes: number[]): string {
   return `uitest uiInput keyEvent ${codes.join(' ')}`;
 }

@@ -10,6 +10,7 @@ import { ActionFormatError } from './Actions';
 import { Reply, metricsOf } from './FlashStream';
 import { GUIDE_PROMPT, SYSTEM_PROMPT } from './Prompt';
 import { Zoom } from './Zoom';
+import { formatWebFetch, formatWebSearch, webError, WebToolOutcome } from './WebTools';
 
 const ENDPOINT = 'https://api.deepseek.com/chat/completions';
 const FOCUS_ABORT_MESSAGE = '前景窗口已切换';
@@ -19,6 +20,23 @@ export class FlashContext {
   zoom: Zoom | null = null;
   notes: string[] = [];
   actionError: ActionErrorInfo | null = null;
+  systemPrompt: string = '';
+  /** Compact numbered control tree (same pixel space as the screenshot) or ''. */
+  uiTree: string = '';
+  /** Runtime system-prompt hint describing whether/how ui_tree is available. */
+  uiTreeHint: string = '';
+  /** Skydive thinking depth: off | low | high | max. */
+  thinkingEffort: string = 'off';
+  /** Last web tool result attached to the next observation (web_result) or ''. */
+  webResult: string = '';
+  /** Runtime system-prompt hint for web tools. */
+  webHint: string = '';
+}
+
+/** One text-only chat message for the DSH background loop. */
+export interface ChatTextMessage {
+  role: string;
+  content: string;
 }
 
 interface ImageUrl {
@@ -51,6 +69,7 @@ interface StreamOptions {
 interface RequestBody {
   model: string;
   thinking: ThinkingConfig;
+  reasoning_effort?: string;
   response_format: ResponseFormat;
   stream: boolean;
   stream_options: StreamOptions;
@@ -58,11 +77,37 @@ interface RequestBody {
   messages: ChatMessage[];
 }
 
+interface TextRequestBody {
+  model: string;
+  thinking: ThinkingConfig;
+  reasoning_effort?: string;
+  response_format: ResponseFormat;
+  stream: boolean;
+  max_tokens: number;
+  messages: ChatTextMessage[];
+}
+
+interface TextResponseMessage {
+  content?: string;
+  reasoning_content?: string;
+}
+
+interface TextResponseChoice {
+  finish_reason?: string;
+  message?: TextResponseMessage;
+}
+
+interface TextResponse {
+  choices?: TextResponseChoice[];
+}
+
 interface Observation {
   task: string;
   width: number;
   height: number;
   recent_results: string[];
+  ui_tree?: string;
+  web_result?: string;
 }
 
 interface ExtraNotes {
@@ -163,7 +208,7 @@ export class FlashClient {
       throw new Error('Empty task');
     }
     const base64 = new util.Base64Helper().encodeToStringSync(jpeg);
-    let system = SYSTEM_PROMPT;
+    let system = context.systemPrompt.trim().length > 0 ? context.systemPrompt : SYSTEM_PROMPT;
     if (context.preview) {
       system = system + '\n' + GUIDE_PROMPT;
     }
@@ -171,8 +216,20 @@ export class FlashClient {
       system = system +
         '\nThis is a close-up. Use pixels of this image only. Do not rescale or add offsets. For an off-crop target, return wait to see the full phone screen again.';
     }
+    if (context.uiTreeHint.length > 0) {
+      system = system + '\n' + context.uiTreeHint;
+    }
+    if (context.webHint.length > 0) {
+      system = system + '\n' + context.webHint;
+    }
     const recent: string[] = history.length > 8 ? history.slice(history.length - 8) : history.slice();
     const observation: Observation = { task: task, width: width, height: height, recent_results: recent };
+    if (context.uiTree.trim().length > 0) {
+      observation.ui_tree = context.uiTree;
+    }
+    if (context.webResult.trim().length > 0) {
+      observation.web_result = context.webResult;
+    }
     const parts: ContentPart[] = [];
     parts.push({ type: 'text', text: JSON.stringify(observation) });
     if (context.notes.length > 0 || context.zoom !== null) {
@@ -186,19 +243,147 @@ export class FlashClient {
       parts.push({ type: 'text', text: JSON.stringify(payload) });
     }
     parts.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64}` } });
+    const effort = context.thinkingEffort === 'low' || context.thinkingEffort === 'high' ||
+      context.thinkingEffort === 'max' ? context.thinkingEffort : '';
     const body: RequestBody = {
       model: 'deepseek-flash',
-      thinking: { type: 'disabled' },
+      thinking: effort.length > 0 ? { type: 'enabled' } : { type: 'disabled' },
       response_format: { type: 'json_object' },
       stream: true,
       stream_options: { include_usage: true },
-      max_tokens: 6144,
+      max_tokens: effort.length > 0 ? 8192 : 6144,
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: parts }
       ]
     };
+    if (effort.length > 0) {
+      body.reasoning_effort = effort;
+    }
     return JSON.stringify(body);
+  }
+
+  /** DeepSeek Search API for the Skydive/DSH web_search tool. Never throws. */
+  async webSearch(query: string): Promise<WebToolOutcome> {
+    const req = http.createHttp();
+    try {
+      const resp = await req.request('https://api.deepseek.com/v1/tools/search', {
+        method: http.RequestMethod.POST,
+        header: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${this.key}`
+        } as Record<string, string>,
+        extraData: JSON.stringify({ query: query, count: 5, ori_question: query, need_content: false }),
+        connectTimeout: 10000,
+        readTimeout: 40000,
+        expectDataType: http.HttpDataType.STRING,
+        usingCache: false
+      });
+      if (resp.responseCode < 200 || resp.responseCode >= 300) {
+        return webError('web_search', query, httpFailure(resp.responseCode));
+      }
+      const raw = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
+      return formatWebSearch(query, raw);
+    } catch (e) {
+      return webError('web_search', query, `网络请求失败：${(e as Error).message ?? '未知错误'}`);
+    } finally {
+      req.destroy();
+    }
+  }
+
+  /** DeepSeek Fetch API for the Skydive/DSH web_fetch tool. Never throws. */
+  async webFetch(url: string): Promise<WebToolOutcome> {
+    const req = http.createHttp();
+    try {
+      const resp = await req.request('https://api.deepseek.com/v1/tools/fetch', {
+        method: http.RequestMethod.POST,
+        header: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${this.key}`
+        } as Record<string, string>,
+        extraData: JSON.stringify({ url: url }),
+        connectTimeout: 10000,
+        readTimeout: 50000,
+        expectDataType: http.HttpDataType.STRING,
+        usingCache: false
+      });
+      if (resp.responseCode < 200 || resp.responseCode >= 300) {
+        return webError('web_fetch', url, httpFailure(resp.responseCode));
+      }
+      const raw = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
+      return formatWebFetch(url, raw);
+    } catch (e) {
+      return webError('web_fetch', url, `网络请求失败：${(e as Error).message ?? '未知错误'}`);
+    } finally {
+      req.destroy();
+    }
+  }
+
+  /** Non-streaming text-only JSON completion used by the DSH background loop. */
+  async completeText(messages: ChatTextMessage[], thinkingEffort: string, debug: (line: string) => void,
+    abort: () => boolean): Promise<string> {
+    const effort = thinkingEffort === 'low' || thinkingEffort === 'high' || thinkingEffort === 'max' ?
+      thinkingEffort : '';
+    const body: TextRequestBody = {
+      model: 'deepseek-flash',
+      thinking: effort.length > 0 ? { type: 'enabled' } : { type: 'disabled' },
+      response_format: { type: 'json_object' },
+      stream: false,
+      max_tokens: effort.length > 0 ? 8192 : 4096,
+      messages: messages
+    };
+    if (effort.length > 0) {
+      body.reasoning_effort = effort;
+    }
+    const req = http.createHttp();
+    try {
+      debug(`DSH 请求发出 · deepseek-flash · 文本输入 · 思考 ${effort.length > 0 ? effort : '关闭'}`);
+      const resp = await req.request(ENDPOINT, {
+        method: http.RequestMethod.POST,
+        header: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${this.key}`
+        } as Record<string, string>,
+        extraData: JSON.stringify(body),
+        connectTimeout: 10000,
+        readTimeout: 90000,
+        expectDataType: http.HttpDataType.STRING,
+        usingCache: false
+      });
+      if (abort()) {
+        throw new Error(FOCUS_ABORT_MESSAGE);
+      }
+      if (resp.responseCode < 200 || resp.responseCode >= 300) {
+        throw new Error(httpFailure(resp.responseCode));
+      }
+      const raw = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
+      let parsed: TextResponse;
+      try {
+        parsed = JSON.parse(raw) as TextResponse;
+      } catch (e) {
+        throw new Error('Invalid DeepSeek response');
+      }
+      const choices = parsed.choices ?? [];
+      if (choices.length !== 1) {
+        throw new Error('Invalid DeepSeek response');
+      }
+      const choice = choices[0];
+      const reason = choice.finish_reason ?? '';
+      if (reason === 'length') {
+        throw new Error('输出过长被截断，请缩短回答');
+      }
+      if (reason !== 'stop') {
+        throw new Error('Incomplete DeepSeek response');
+      }
+      const content = choice.message?.content ?? '';
+      if (content.trim().length === 0) {
+        throw new Error('Empty DeepSeek response');
+      }
+      debug(`DSH 响应完成 · ${Array.from(content).length} 字符`);
+      return content;
+    } finally {
+      req.destroy();
+    }
   }
 
   private async requestOnce(body: string, width: number, height: number,

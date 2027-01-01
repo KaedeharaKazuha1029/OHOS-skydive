@@ -49,7 +49,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 4. Minimal stubs
+## 4. dsh-Go embedded runtime (AGPL-3.0)
+
+- Upstream: dsh-Go (https://github.com/ccch1mneyyy/dsh-Go), HarmonyOS build v2.3.0.
+- License: GNU Affero General Public License v3.0 (AGPL-3.0) — see the upstream `LICENSE`.
+- Embedded assets (NOT stored in this repository; restored locally by `scripts/prepare-dsh-runtime.sh <dsh-go-signed.hap>`):
+  - `entry/libs/arm64-v8a/libdsh_host.so`, `libnode.so`, `libdsh_flock.so`, `libdsh_require_builtin.so`, `libdsh_image_codec.so`, `libsqlite3.so`
+  - `entry/src/main/resources/rawfile/dsh-runtime/runtime.zip` (the single-file DSH runtime archive, including Node and `@deepseek-ai/dsh*` packages and their third-party notices)
+- Derived ArkTS sources in this repository (adapted/trimmed from dsh-Go `app/ohos/entry/src/main/ets/runtime/`):
+  `entry/src/main/ets/dsh/RuntimeCore.ets`, `RuntimeZip.ets`, `OhosRuntimeArchive.ets`, `OhosRuntimeStorage.ets`, `RuntimePaths.ets`, and the native type declaration `entry/src/main/cpp/types/libdsh_host/`.
+- If you distribute a HAP that embeds these files, the AGPL-3.0 obligations apply to that distribution; the project's own MITNC-1.1 license does not override them.
+
+## 5. Minimal stubs
 
 - `entry/src/main/cpp/third_party/libusb_stub/` and `entry/src/main/cpp/third_party/lz4_stub/`
   are minimal build-time stub headers written for this project so the embedded HDC host can compile

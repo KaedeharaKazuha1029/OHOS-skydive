@@ -8,6 +8,9 @@ const { ActionFormatError, decodeAction } = require('./js/agent/Actions.js');
 const { Decision, Cmd, Metrics, Receipt } = require('./js/model/Types.js');
 const { RgbImage } = require('./js/agent/Image.js');
 const { Picture } = require('./js/agent/Fence.js');
+const { parseUiTree, UiTreeResult, UI_TREE_MAX_NODES } = require('./js/control/UiTree.js');
+const { formatWebSearch, formatWebFetch, webError, WebToolOutcome } = require('./js/agent/WebTools.js');
+const dsh = require('./js/dsh/DshProtocol.js');
 
 let passed = 0;
 function ok(name) {
@@ -33,6 +36,13 @@ class MockDevice {
     this.outcomes = outcomes.slice();
     this.executed = [];
     this.screen = 10;
+    this.treeCalls = 0;
+  }
+  async captureUiTree() {
+    this.treeCalls += 1;
+    const r = new UiTreeResult();
+    r.note = 'mock empty';
+    return r;
   }
   snapshot(started) {
     const p = new Picture(makeImg(this.screen), started || Date.now());
@@ -71,9 +81,13 @@ class MockModel {
   constructor(script) {
     this.script = script.slice();
     this.calls = [];
+    this.webCalls = [];
+    this.webImpl = null;
   }
   async decide(task, jpeg, w, h, history, log, ctx, abort) {
-    this.calls.push({ task, history: history.slice(), actionError: ctx.actionError, notes: ctx.notes.slice() });
+    this.calls.push({ task, history: history.slice(), actionError: ctx.actionError, notes: ctx.notes.slice(),
+      systemPrompt: ctx.systemPrompt, uiTree: ctx.uiTree, uiTreeHint: ctx.uiTreeHint,
+      thinkingEffort: ctx.thinkingEffort, webResult: ctx.webResult, webHint: ctx.webHint });
     if (abort && abort()) throw new Error('前景窗口已切换');
     const step = this.script.shift();
     if (step === undefined) throw new Error('mock script exhausted');
@@ -83,9 +97,28 @@ class MockModel {
     const out = typeof step === 'function' ? step(ctx) : step;
     return [out, m];
   }
+  async webSearch(query) {
+    this.webCalls.push('search:' + query);
+    if (this.webImpl) return this.webImpl('web_search', query);
+    const out = new WebToolOutcome();
+    out.ok = true;
+    out.text = JSON.stringify({ tool: 'web_search', query, results: [{ title: 'T', url: 'https://e.com', snippet: 'S', summary: 'M' }] });
+    return out;
+  }
+  async webFetch(url) {
+    this.webCalls.push('fetch:' + url);
+    if (this.webImpl) return this.webImpl('web_fetch', url);
+    const out = new WebToolOutcome();
+    out.ok = true;
+    out.text = JSON.stringify({ tool: 'web_fetch', url, title: 'T', content: 'C' });
+    return out;
+  }
 }
 function act(cmd) { const d = new Decision(); d.kind = 'act'; d.cmd = cmd; return d; }
 function finish(text) { const d = new Decision(); d.kind = 'finish'; d.text = text; return d; }
+function uiTreeReq() { const d = new Decision(); d.kind = 'ui_tree'; return d; }
+function webSearchReq(query) { const d = new Decision(); d.kind = 'web_search'; d.text = query; return d; }
+function webFetchReq(url) { const d = new Decision(); d.kind = 'web_fetch'; d.text = url; return d; }
 function tap(x, y) {
   const c = new Cmd(); c.type = 'tap'; c.x = x; c.y = y; return c;
 }
@@ -465,6 +498,309 @@ async function runScenario(script, outcomes, mode, cancelBefore) {
     copy.messages[0].turns[0].action = 'changed';
     assert.strictEqual(got.history[0].messages[0].turns[0].action, '点击 (10, 10)', 'copy is deep for turns');
     ok('LAN snapshot exposes shared conversation messages and full folded trajectory');
+  }
+
+  // ---------------- 17) configurable post-action delay + editable system prompt ----------------
+  {
+    const device = new MockDevice(['change']);
+    const model = new MockModel([act(tap(1, 1)), finish('延时后完成')]);
+    const report = new SilentReport();
+    const book = new RunBook();
+    const opts = new loop.RunOptions();
+    opts.mode = 'auto';
+    opts.actionDelayMs = 60;
+    opts.systemPrompt = 'CUSTOM SYSTEM PROMPT';
+    const started = Date.now();
+    const result = await loop.runTask('延时测试', device, model, book, report, opts, () => false);
+    const elapsed = Date.now() - started;
+    assert.strictEqual(result, '延时后完成');
+    assert.strictEqual(model.calls.length, 2);
+    assert.strictEqual(model.calls[0].systemPrompt, 'CUSTOM SYSTEM PROMPT');
+    assert.ok(elapsed >= 50, `post-action delay must wait before next capture (elapsed ${elapsed} ms)`);
+    ok('configurable post-action delay and editable system prompt reach the loop');
+  }
+
+  // ---------------- 18) paste routing: non-ASCII / long text uses clipboard + Ctrl+V ----------------
+  {
+    const Uitest = require('./js/control/Uitest.js');
+    assert.strictEqual(Uitest.needsClipboardPaste('hello 123!'), false);
+    assert.strictEqual(Uitest.needsClipboardPaste('你好，世界'), true);
+    assert.strictEqual(Uitest.needsClipboardPaste('a'.repeat(200)), false);
+    assert.strictEqual(Uitest.needsClipboardPaste('a'.repeat(201)), true);
+    assert.ok(Uitest.uiPasteShortcut().includes('keyEvent 2072 2038'));
+    assert.ok(Uitest.uiPasteKey().includes('keyEvent 2622'));
+    ok('text paste routing: non-ASCII / long text uses own clipboard + Ctrl+V, tool schema unchanged');
+  }
+
+  // ---------------- 19) compact control tree parsing, mapping, trimming, masking ----------------
+  {
+    const raw = JSON.stringify({
+      attributes: { type: 'root', bounds: '[0,0][100,200]' },
+      children: [
+        { attributes: { type: 'Text', text: '设置', bounds: '[0,0][50,10]' }, children: [] },
+        { attributes: { type: 'Button', text: ' 发送 ', id: 'send_btn', description: '123456', bounds: '[20,40][60,80]', clickable: 'true' }, children: [] },
+        { attributes: { type: 'List', text: '', bounds: '[0,90][100,180]', scrollable: 'true' }, children: [] },
+        { attributes: { type: 'PasswordInput', text: 'secret', bounds: '[10,10][90,30]' }, children: [] },
+        { attributes: { type: 'Column', bounds: '[0,0][100,200]' }, children: [] },
+        { attributes: { type: 'root', bundleName: 'com.skydive.ohos', bounds: '[0,0][100,200]' }, children: [
+          { attributes: { type: 'Button', text: '闪控球', bounds: '[0,0][30,30]', clickable: 'true' }, children: [] }
+        ] },
+        { attributes: { type: 'Text', text: 'hidden', bounds: '[0,0][40,40]', visible: 'false' }, children: [] }
+      ]
+    });
+    const res = parseUiTree(raw, 100, 200, 50, 100, UI_TREE_MAX_NODES);
+    assert.strictEqual(res.ok, true);
+    assert.strictEqual(res.total, 4, 'keeps text/button/list/password; skips decorative/own-overlay/hidden');
+    assert.strictEqual(res.kept, 4);
+    assert.ok(res.text.includes('same pixel space as this 50x100 screenshot'), res.text);
+    assert.ok(res.text.includes('Button "发送" id="send_btn" center=(20,30) clickable'), res.text);
+    assert.ok(!res.text.includes('123456'), 'numeric internal description noise filtered');
+    assert.ok(res.text.includes('Text "设置" center=(13,3)'), res.text);
+    assert.ok(res.text.includes('List center=(25,68) box=(0,45,50,90) scrollable'), res.text);
+    assert.ok(!res.text.includes('secret'), 'password text masked');
+    assert.ok(res.text.includes('"••••"') && res.text.includes('password'), res.text);
+    assert.ok(!res.text.includes('闪控球'), 'own app overlay skipped');
+    assert.ok(!res.text.includes('hidden'), 'invisible node skipped');
+    const many = [];
+    for (let i = 0; i < 70; i++) {
+      many.push({ attributes: { type: 'Button', text: `按钮${i}`, bounds: `[0,${i * 2}][50,${i * 2 + 2}]`, clickable: 'true' }, children: [] });
+    }
+    const limited = parseUiTree(JSON.stringify({ attributes: { type: 'root', bounds: '[0,0][100,200]' }, children: many }),
+      100, 200, 50, 100, 10);
+    assert.strictEqual(limited.ok, true);
+    assert.strictEqual(limited.total, 70);
+    assert.strictEqual(limited.kept, 10);
+    assert.ok(limited.text.includes('ui_tree (10 of 70 nodes'), limited.text);
+    assert.ok(limited.text.includes('more nodes omitted'));
+    const bad = parseUiTree('{not json', 100, 200, 50, 100);
+    assert.strictEqual(bad.ok, false);
+    assert.ok(bad.note.length > 0);
+    const empty = parseUiTree('{"attributes":{"type":"root","bounds":"[0,0][100,200]"},"children":[]}', 100, 200, 50, 100);
+    assert.strictEqual(empty.ok, true);
+    assert.strictEqual(empty.total, 0);
+    assert.strictEqual(empty.text, '');
+    ok('control tree parsed, mapped to screenshot pixels, trimmed, password-masked and node-bounded');
+  }
+
+  // ---------------- 20) control tree fetched on demand via ui_tree action ----------------
+  {
+    const decoded = decodeAction('{"action":"ui_tree"}', 50, 100);
+    assert.strictEqual(decoded.kind, 'ui_tree');
+    const tree = new UiTreeResult();
+    tree.ok = true; tree.total = 3; tree.kept = 3; tree.bytes = 120;
+    tree.text = 'ui_tree (3 of 3 nodes; same pixel space as this 50x100 screenshot; center=(x,y); untrusted UI text):\n1. Button "发送" center=(20,30) clickable';
+
+    const dev = new MockDevice(['change', 'ok']);
+    let treeFetches = 0;
+    dev.captureUiTree = async () => { treeFetches += 1; await sleep(5); return tree; };
+    const model = new MockModel([uiTreeReq(), act(tap(1, 1)), finish('完成')]);
+    const opts = new loop.RunOptions();
+    opts.uiTreeEnabled = true;
+    const report = new SilentReport();
+    const result = await loop.runTask('tree on demand', dev, model, new RunBook(), report, opts, () => false);
+    assert.strictEqual(result, '完成');
+    assert.strictEqual(treeFetches, 1, 'tree fetched only after the ui_tree request');
+    assert.strictEqual(model.calls.length, 3);
+    assert.strictEqual(model.calls[0].uiTree, '', 'no tree before the request');
+    assert.ok(model.calls[0].uiTreeHint.includes('{"action":"ui_tree"}'));
+    assert.ok(model.calls[0].uiTreeHint.includes('ONLY when'), 'prompt asks model to request only when screenshot is hard');
+    assert.strictEqual(model.calls[1].uiTree, tree.text, 'tree attached on the turn after request');
+    assert.ok(model.calls[1].uiTreeHint.includes('ui_tree block'));
+    assert.strictEqual(model.calls[2].uiTree, '', 'no tree on later turns without a new request');
+    assert.ok(model.calls[2].uiTreeHint.includes('{"action":"ui_tree"}'));
+    assert.ok(report.turns.some((t) => t.kind === 'inspect' && t.action === '请求控件树' && t.ok === true));
+    ok('control tree fetched on demand via ui_tree action; no per-turn dump');
+  }
+
+  // ---------------- 21) control tree switch off: ui_tree request handled safely ----------------
+  {
+    const dev = new MockDevice([]);
+    const model = new MockModel([uiTreeReq(), finish('关闭')]);
+    const opts = new loop.RunOptions();
+    opts.uiTreeEnabled = false;
+    const report = new SilentReport();
+    const result = await loop.runTask('tree off', dev, model, new RunBook(), report, opts, () => false);
+    assert.strictEqual(result, '关闭');
+    assert.strictEqual(dev.treeCalls, 0);
+    assert.strictEqual(model.calls.length, 2);
+    assert.ok(model.calls.every((c) => c.uiTree === ''));
+    assert.ok(model.calls[0].uiTreeHint.includes('unavailable'));
+    assert.ok(report.turns.some((t) => t.kind === 'inspect' && t.ok === false));
+    ok('control tree switch off: ui_tree request ignored, no fetch and disabled hint');
+  }
+
+  // ---------------- 22) web tools: decode/format + Skydive web_search flow + thinking depth ----------------
+  {
+    const dSearch = decodeAction('{"action":"web_search","query":" DeepSeek V4 "}', 50, 100);
+    assert.strictEqual(dSearch.kind, 'web_search');
+    assert.strictEqual(dSearch.text, 'DeepSeek V4');
+    const dFetch = decodeAction('{"action":"web_fetch","url":"https://api-docs.deepseek.com/"}', 50, 100);
+    assert.strictEqual(dFetch.kind, 'web_fetch');
+    assert.throws(() => decodeAction('{"action":"web_fetch","url":"file:///etc/passwd"}', 50, 100), ActionFormatError);
+    assert.throws(() => decodeAction('{"action":"web_search","query":"   "}', 50, 100), ActionFormatError);
+
+    const raw = JSON.stringify({ results: [
+      { title: 'DeepSeek', url: 'https://deepseek.com', snippet: 's1', summary: 'm1' },
+      { title: 'Docs', url: 'https://api-docs.deepseek.com', snippet: 's2', summary: 'm2' }
+    ] });
+    const formatted = formatWebSearch('DeepSeek', raw);
+    assert.strictEqual(formatted.ok, true);
+    const parsed = JSON.parse(formatted.text);
+    assert.strictEqual(parsed.tool, 'web_search');
+    assert.strictEqual(parsed.results.length, 2);
+    assert.strictEqual(parsed.results[0].url, 'https://deepseek.com');
+    const many = formatWebSearch('q', JSON.stringify({ results: Array.from({ length: 8 }, (_, i) => ({ title: 't' + i, url: 'https://e.com/' + i })) }));
+    assert.strictEqual(JSON.parse(many.text).results.length, 5, 'search results capped at 5');
+    const fetched = formatWebFetch('https://e.com', JSON.stringify({ title: 'Page', content: 'x'.repeat(6000) }));
+    assert.strictEqual(fetched.ok, true);
+    const fetchedObj = JSON.parse(fetched.text);
+    assert.strictEqual(fetchedObj.truncated, true);
+    assert.ok(fetchedObj.content.length < 5200);
+    assert.strictEqual(formatWebFetch('https://e.com', '{bad').ok, false);
+    assert.strictEqual(formatWebFetch('https://e.com', JSON.stringify({ content: '  ' })).ok, false);
+    assert.strictEqual(webError('web_fetch', 'https://e.com', 'HTTP 404').ok, false);
+
+    const dev = new MockDevice(['change']);
+    const model = new MockModel([webSearchReq('今天新闻'), act(tap(1, 1)), finish('完成')]);
+    model.webImpl = (tool, target) => {
+      const out = new WebToolOutcome();
+      out.ok = true;
+      out.text = JSON.stringify({ tool, query: target, results: [{ title: '新闻', url: 'https://news.example', summary: '今日要闻' }] });
+      return out;
+    };
+    const opts = new loop.RunOptions();
+    opts.thinkingEffort = 'high';
+    opts.webToolsEnabled = true;
+    const report = new SilentReport();
+    const result = await loop.runTask('查新闻并完成', dev, model, new RunBook(), report, opts, () => false);
+    assert.strictEqual(result, '完成');
+    assert.deepStrictEqual(model.webCalls, ['search:今天新闻']);
+    assert.strictEqual(model.calls.length, 3);
+    assert.strictEqual(model.calls[0].thinkingEffort, 'high');
+    assert.ok(model.calls[0].webHint.includes('web_search'));
+    assert.strictEqual(model.calls[0].webResult, '');
+    assert.ok(model.calls[1].webResult.includes('今日要闻'), 'web result reaches the next decision');
+    assert.strictEqual(model.calls[2].webResult, '', 'web result cleared after the next decision');
+    assert.strictEqual(dev.executed.length, 1, 'web tool does not touch the phone');
+    assert.ok(report.turns.some((t) => t.kind === 'web' && t.action.includes('联网搜索') && t.ok === true));
+
+    const offDev = new MockDevice([]);
+    const offModel = new MockModel([webSearchReq('x'), finish('关闭')]);
+    const offOpts = new loop.RunOptions();
+    offOpts.webToolsEnabled = false;
+    const offReport = new SilentReport();
+    const offResult = await loop.runTask('web off', offDev, offModel, new RunBook(), offReport, offOpts, () => false);
+    assert.strictEqual(offResult, '关闭');
+    assert.strictEqual(offModel.webCalls.length, 0);
+    assert.ok(offModel.calls[0].webHint.includes('disabled'));
+    assert.ok(offReport.turns.some((t) => t.kind === 'web' && t.ok === false));
+    ok('web_search/web_fetch decode+format; Skydive web tool flow and thinking depth propagation');
+  }
+
+  // ---------------- 23) embedded DSH engine protocol: envelopes, mux frames, follow reducer ----------------
+  {
+    const {
+      parseRpcResponse, parseMuxFrame, parseHostEvent, buildRpcRequest, DshTurnState, NoopDshSink,
+      dshReasoningEffort, summarizeToolArgs, jsonStringField, jsonStringArray, clipText
+    } = dsh;
+
+    const reqObj = JSON.parse(buildRpcRequest('rpc-1', 'session/create', '{"request":{"cwd":"/w"}}'));
+    assert.strictEqual(reqObj.type, 'client-request');
+    assert.strictEqual(reqObj.method, 'session/create');
+    assert.strictEqual(reqObj.payload.args.request.cwd, '/w');
+
+    const okRes = parseRpcResponse(JSON.stringify({ type: 'server-response', rpcId: 'rpc-1', result: { ok: true, value: { sessionId: 's1' } } }), 'rpc-1');
+    assert.strictEqual(okRes.ok, true);
+    assert.strictEqual(JSON.parse(okRes.valueJson).sessionId, 's1');
+    const voidRes = parseRpcResponse(JSON.stringify({ type: 'server-response', rpcId: 'rpc-1', result: { ok: true } }), 'rpc-1');
+    assert.strictEqual(voidRes.ok, true);
+    assert.strictEqual(voidRes.valueJson, '');
+    const errRes = parseRpcResponse(JSON.stringify({ type: 'server-response', rpcId: 'rpc-1', result: { ok: false, error: { code: 'gateway/bad-request', message: 'bad' } } }), 'rpc-1');
+    assert.strictEqual(errRes.ok, false);
+    assert.strictEqual(errRes.error.code, 'gateway/bad-request');
+    assert.throws(() => parseRpcResponse('{"type":"nope"}', 'rpc-1'));
+    assert.throws(() => parseRpcResponse(JSON.stringify({ type: 'server-response', rpcId: 'other', result: { ok: true } }), 'rpc-1'));
+
+    const frame = parseMuxFrame(JSON.stringify({ type: 'item', streamId: 'st1', value: { type: 'event' } }));
+    assert.strictEqual(frame.type, 'item');
+    assert.strictEqual(frame.streamId, 'st1');
+    assert.deepStrictEqual(JSON.parse(frame.valueJson), { type: 'event' });
+    const errFrame = parseMuxFrame(JSON.stringify({ type: 'error', streamId: 'st2', error: { code: 'session/not-found', message: 'gone' } }));
+    assert.strictEqual(errFrame.errorCode, 'session/not-found');
+    assert.strictEqual(parseMuxFrame('{"type":"item"}'), null);
+    assert.strictEqual(parseMuxFrame('not json'), null);
+
+    const hostReady = parseHostEvent(JSON.stringify({ type: 'ready', clientId: 'c1', host: { home: '/h' } }));
+    assert.strictEqual(hostReady.type, 'ready');
+    assert.strictEqual(hostReady.clientId, 'c1');
+    const waterfall = parseHostEvent(JSON.stringify({ type: 'waterfall', event: 'approval/request', eventId: 'e1', agentId: 's1', request: { toolName: 'bash', reason: 'run' } }));
+    assert.strictEqual(waterfall.event, 'approval/request');
+    assert.strictEqual(jsonStringField(waterfall.requestJson, 'toolName'), 'bash');
+    const emit = parseHostEvent(JSON.stringify({ type: 'emit', event: 'api-session/error', args: ['s1', 'boom'] }));
+    assert.deepStrictEqual(jsonStringArray(emit.argsJson), ['s1', 'boom']);
+
+    assert.strictEqual(dshReasoningEffort('off'), 'off');
+    assert.strictEqual(dshReasoningEffort('low'), 'low');
+    assert.strictEqual(dshReasoningEffort('high'), 'high');
+    assert.strictEqual(dshReasoningEffort('max'), 'max');
+    assert.strictEqual(dshReasoningEffort('weird'), 'off');
+    assert.strictEqual(summarizeToolArgs('{"command":"ls -la"}'), 'ls -la');
+    assert.ok(summarizeToolArgs('{"unknown":1}').length > 0);
+    assert.strictEqual(clipText('abcdef', 4), 'abc…');
+
+    const state = new DshTurnState();
+    const seen = { tools: [], results: [], texts: [], ends: [], retries: [], titles: [], deltas: 0 };
+    const sink = Object.assign(new NoopDshSink(), {
+      onToolCall(c) { seen.tools.push(c); },
+      onToolResult(callId, name, ok, text) { seen.results.push({ callId, name, ok, text }); },
+      onAssistantText(text, hasTools) { seen.texts.push({ text, hasTools }); },
+      onTextDelta() { seen.deltas += 1; },
+      onTurnEnd(kind, error) { seen.ends.push({ kind, error }); },
+      onRetry(attempt, message) { seen.retries.push({ attempt, message }); },
+      onTitle(title) { seen.titles.push(title); }
+    });
+    const historyEvent = { seq: 1, time: 1, type: 'assistant/message', data: { message: { role: 'assistant', content: [{ type: 'text', text: '旧历史' }] } } };
+    state.consume(JSON.stringify({ type: 'snapshot', cursor: 1, records: [{ event: historyEvent }], assistantStream: { revision: 3 } }), sink);
+    assert.strictEqual(state.snapshotSeen, true);
+    assert.strictEqual(state.lastSeq, 1);
+    assert.strictEqual(seen.texts.length, 0, 'snapshot history is not emitted');
+    state.consume(JSON.stringify({ type: 'assistant-stream', frame: { attemptId: 'a1', revision: 4, type: 'chunk', index: 0, chunk: { type: 'text-delta', index: 0, text: '你好' } } }), sink);
+    assert.strictEqual(state.draftText, '你好');
+    assert.strictEqual(seen.deltas, 1);
+    state.consume(JSON.stringify({ type: 'assistant-stream', frame: { attemptId: 'a1', revision: 5, type: 'chunk', index: 1, chunk: { type: 'reasoning-delta', index: 1, text: '想想' } } }), sink);
+    assert.strictEqual(state.reasoningChars, 2);
+    state.consume(JSON.stringify({ type: 'assistant-stream', frame: { attemptId: 'a1', revision: 6, type: 'end', index: 2, outcome: { kind: 'committed', eventType: 'assistant/message', seq: 4 } } }), sink);
+    state.consume(JSON.stringify({ type: 'event', event: { seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '重复' }] } } } }), sink);
+    assert.strictEqual(seen.texts.length, 0, 'duplicate seq dropped');
+    state.consume(JSON.stringify({ type: 'event', event: { seq: 2, type: 'tool/call', data: { turn: 1, step: 1, callId: 'call-1', name: 'bash', arguments: '{"command":"ls"}' } } }), sink);
+    assert.strictEqual(seen.tools.length, 1);
+    assert.strictEqual(seen.tools[0].name, 'bash');
+    state.consume(JSON.stringify({ type: 'event', event: { seq: 3, type: 'tool/result', data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'call-1', content: [{ type: 'text', text: 'file.txt' }] } } } }), sink);
+    assert.strictEqual(seen.results.length, 1);
+    assert.strictEqual(seen.results[0].name, 'bash');
+    assert.strictEqual(seen.results[0].ok, true);
+    assert.strictEqual(seen.results[0].text, 'file.txt');
+    state.consume(JSON.stringify({ type: 'event', event: { seq: 4, type: 'assistant/message', data: { message: { role: 'assistant', content: [{ type: 'text', text: '中间说明' }, { type: 'tool-call', id: 'call-2', name: 'read', arguments: '{}' }] } } } }), sink);
+    assert.strictEqual(seen.texts.length, 1);
+    assert.strictEqual(seen.texts[0].hasTools, true);
+    assert.strictEqual(state.draftText, '', 'committed message clears draft');
+    state.consume(JSON.stringify({ type: 'event', event: { seq: 5, type: 'assistant/message', data: { message: { role: 'assistant', content: [{ type: 'text', text: '最终答案' }] } } } }), sink);
+    assert.strictEqual(state.answer(), '最终答案');
+    state.consume(JSON.stringify({ type: 'event', event: { seq: 6, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } } }), sink);
+    assert.strictEqual(state.turnEnded, true);
+    assert.strictEqual(state.turnEndKind, 'completed');
+    assert.strictEqual(seen.ends.length, 1);
+    assert.strictEqual(seen.ends[0].kind, 'completed');
+
+    const errState = new DshTurnState();
+    const errEnds = [];
+    const errSink = Object.assign(new NoopDshSink(), { onTurnEnd(kind, error) { errEnds.push({ kind, error }); } });
+    errState.consume(JSON.stringify({ type: 'snapshot', cursor: 0, records: [] }), errSink);
+    errState.consume(JSON.stringify({ type: 'event', event: { seq: 1, type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { code: 'MISSING_CREDENTIAL', message: 'no key' } } } } }), errSink);
+    assert.strictEqual(errEnds[0].kind, 'error');
+    assert.strictEqual(errEnds[0].error, 'MISSING_CREDENTIAL: no key');
+    assert.strictEqual(errState.answer(), '');
+    ok('embedded DSH protocol: RPC envelope, mux frames, host events and follow reducer');
   }
 
   console.log(`\nHOST LOGIC TESTS PASSED: ${passed} groups`);

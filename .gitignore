@@ -15,3 +15,12 @@ local.properties
 
 # Local DevEco signing configuration (contains local paths / signing material)
 build-profile.json5
+
+# Embedded dsh-Go runtime binaries (restored by scripts/prepare-dsh-runtime.sh)
+entry/libs/arm64-v8a/libdsh_host.so
+entry/libs/arm64-v8a/libnode.so
+entry/libs/arm64-v8a/libdsh_flock.so
+entry/libs/arm64-v8a/libdsh_require_builtin.so
+entry/libs/arm64-v8a/libdsh_image_codec.so
+entry/libs/arm64-v8a/libsqlite3.so
+entry/src/main/resources/rawfile/dsh-runtime/

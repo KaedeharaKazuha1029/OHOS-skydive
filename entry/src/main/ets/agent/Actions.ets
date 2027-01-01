@@ -33,6 +33,8 @@ interface RawAction {
   text?: string;
   step?: string;
   note?: string;
+  query?: string;
+  url?: string;
 }
 
 function isObjectValue(v: object | null | undefined): boolean {
@@ -276,6 +278,38 @@ export function decodeAction(content: string, width: number, height: number): De
       d.y = parsed.y as number;
       return d;
     }
+    case 'web_search': {
+      checkKeys(parsed, ['action', 'query']);
+      if (typeof parsed.query !== 'string') {
+        throw new ActionFormatError('字段缺失或格式不匹配', 'web_search');
+      }
+      const query = parsed.query.trim();
+      if (query.length === 0 || Array.from(query).length > 1000) {
+        throw new ActionFormatError('搜索词为空或超过 1000 字', 'web_search');
+      }
+      for (const ch of query) {
+        const code = ch.codePointAt(0) ?? 0;
+        if (code < 0x20 || code === 0x7f) {
+          throw new ActionFormatError('搜索词包含控制字符', 'web_search');
+        }
+      }
+      d.kind = 'web_search';
+      d.text = query;
+      return d;
+    }
+    case 'web_fetch': {
+      checkKeys(parsed, ['action', 'url']);
+      if (typeof parsed.url !== 'string') {
+        throw new ActionFormatError('字段缺失或格式不匹配', 'web_fetch');
+      }
+      const url = parsed.url.trim();
+      if (!/^https?:\/\/[^\s]+$/i.test(url) || url.length > 2000) {
+        throw new ActionFormatError('网页地址无效（仅支持 http/https，最长 2000 字符）', 'web_fetch');
+      }
+      d.kind = 'web_fetch';
+      d.text = url;
+      return d;
+    }
     case 'progress': {
       checkKeys(parsed, ['action', 'step', 'note']);
       if (typeof parsed.step !== 'string' || typeof parsed.note !== 'string') {
@@ -294,6 +328,10 @@ export function decodeAction(content: string, width: number, height: number): De
     case 'wait':
       checkKeys(parsed, ['action']);
       d.kind = 'wait';
+      return d;
+    case 'ui_tree':
+      checkKeys(parsed, ['action']);
+      d.kind = 'ui_tree';
       return d;
     case 'finish': {
       checkKeys(parsed, ['action', 'text']);
@@ -316,7 +354,7 @@ export function decodeAction(content: string, width: number, height: number): De
       return d;
     }
     default:
-      throw new ActionFormatError('字段缺失或格式不匹配，手机端仅支持 tap/double_tap/long_press/swipe/press_key/input_text/inspect/progress/wait/ask/finish', '');
+      throw new ActionFormatError('字段缺失或格式不匹配，手机端仅支持 tap/double_tap/long_press/swipe/press_key/input_text/inspect/ui_tree/web_search/web_fetch/progress/wait/ask/finish', '');
   }
 }
 

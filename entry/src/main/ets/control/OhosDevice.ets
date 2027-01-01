@@ -11,12 +11,15 @@
  * objects (model-space coordinates) to physical pixels and returns receipts.
  */
 import { fileIo } from '@kit.CoreFileKit';
+import { util } from '@kit.ArkTS';
+import { setClipboardText } from './Clipboard';
 import { parseFocusDump } from './Focus';
 import { decodeBase64 } from './HdcText';
 import { HdcResult, HdcSession } from './HdcSession';
 import * as Uitest from './Uitest';
 import * as Uinput from './Uinput';
 import { CapturedImage, decodeScreenshot } from './ImageTools';
+import { parseUiTree, UI_TREE_MAX_NODES, UiTreeResult } from './UiTree';
 import { Cmd, InputChannel, ParseReceipt, Receipt } from '../model/Types';
 import { Picture } from '../agent/Fence';
 import { RgbImage } from '../agent/Image';
@@ -284,6 +287,86 @@ export class OhosDevice {
     return picture;
   }
 
+  /**
+   * Dumps the current window layout with `uitest dumpLayout`, pulls the JSON
+   * and returns the trimmed control tree mapped into the model screenshot's
+   * pixel space. Failures are reported via `note` and never throw.
+   */
+  async captureUiTree(pic: Picture): Promise<UiTreeResult> {
+    const result = new UiTreeResult();
+    if (!this.session.isConnected()) {
+      result.note = 'HDC 尚未连接';
+      return result;
+    }
+    if (!this.caps.uitestOk) {
+      result.note = 'uitest 不可用';
+      return result;
+    }
+    const remote = `/data/local/tmp/skydive_tree_${this.tag}.json`;
+    const local = `${this.shotsDir}/tree_${this.tag}.json`;
+    if (!this.pendingRemotes.includes(remote)) {
+      this.pendingRemotes.push(remote);
+    }
+    try {
+      const shellStart = Date.now();
+      let out = '';
+      try {
+        const r = await this.session.shell(`rm -f ${remote}; ${Uitest.uiDumpLayout(remote)}`, 8000);
+        out = r.output;
+      } catch (e) {
+        result.note = `dumpLayout 调用失败：${(e as Error).message}`;
+        return result;
+      }
+      result.shellMs = Date.now() - shellStart;
+      if (out.includes('[Fail]') && !out.includes('DumpLayout saved')) {
+        result.note = `dumpLayout 失败：${this.firstLine(out)}`;
+        return result;
+      }
+      const pullStart = Date.now();
+      const method = await this.tryPull(remote, local, 8000, 12000, '控件树调试');
+      result.pullMs = Date.now() - pullStart;
+      if (method.length === 0) {
+        result.note = '控件树文件拉取失败';
+        return result;
+      }
+      const parseStart = Date.now();
+      let raw = '';
+      let size = 0;
+      try {
+        const stat = fileIo.statSync(local);
+        size = stat.size;
+        if (size > 4 * 1024 * 1024) {
+          result.note = `控件树文件过大（${size} 字节）`;
+          return result;
+        }
+        const f = fileIo.openSync(local, fileIo.OpenMode.READ_ONLY);
+        try {
+          const buf = new ArrayBuffer(size);
+          fileIo.readSync(f.fd, buf);
+          const decoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
+          raw = decoder.decodeToString(new Uint8Array(buf));
+        } finally {
+          fileIo.closeSync(f);
+        }
+      } catch (e) {
+        result.note = `读取控件树失败：${(e as Error).message}`;
+        return result;
+      }
+      const parsed = parseUiTree(raw, pic.deviceW, pic.deviceH, pic.image.width, pic.image.height, UI_TREE_MAX_NODES);
+      result.parseMs = Date.now() - parseStart;
+      result.bytes = size;
+      result.ok = parsed.ok;
+      result.total = parsed.total;
+      result.kept = parsed.kept;
+      result.text = parsed.text;
+      result.note = parsed.note;
+      this.debugLog(`控件树调试 · ${parsed.kept}/${parsed.total} 节点 · ${size} 字节 · shell ${result.shellMs} ms · 拉取 ${result.pullMs} ms（${method}）· 解析 ${result.parseMs} ms`);
+      return result;
+    } finally {
+      this.unlinkLocal(local);
+    }
+  }
+
   private firstLine(text: string): string {
     for (const raw of text.split('\n')) {
       const line = raw.trim();
@@ -303,7 +386,8 @@ export class OhosDevice {
   }
 
   /** Pulls a remote file; returns "file_recv", "base64" or "" on failure. */
-  private async tryPull(remote: string, local: string, recvTimeoutMs: number, b64TimeoutMs: number): Promise<string> {
+  private async tryPull(remote: string, local: string, recvTimeoutMs: number, b64TimeoutMs: number,
+    label: string = '截屏调试'): Promise<string> {
     this.unlinkLocal(local);
     if (!this.forceBase64Only) {
       try {
@@ -315,21 +399,21 @@ export class OhosDevice {
             if (stat.size > 0) {
               return 'file_recv';
             }
-            this.debugLog('截屏调试 · file recv 得到空文件');
+            this.debugLog(`${label} · file recv 得到空文件`);
           } catch (e) {
-            this.debugLog(`截屏调试 · file recv 未生成文件：${(e as Error).message}`);
+            this.debugLog(`${label} · file recv 未生成文件：${(e as Error).message}`);
           }
         } else {
-          this.debugLog(`截屏调试 · file recv 输出：${this.firstLine(out)}`);
+          this.debugLog(`${label} · file recv 输出：${this.firstLine(out)}`);
         }
       } catch (e) {
-        this.debugLog(`截屏调试 · file recv 异常：${(e as Error).message}`);
+        this.debugLog(`${label} · file recv 异常：${(e as Error).message}`);
       }
       this.unlinkLocal(local);
     }
-    if (await this.pullViaBase64(remote, local, b64TimeoutMs)) {
+    if (await this.pullViaBase64(remote, local, b64TimeoutMs, label)) {
       if (!this.forceBase64Only) {
-        this.debugLog('截屏调试 · file recv 失败，已改用 base64 回传画面');
+        this.debugLog(`${label} · file recv 失败，已改用 base64 回传`);
       }
       return 'base64';
     }
@@ -338,7 +422,8 @@ export class OhosDevice {
   }
 
   /** Fallback when `hdc file recv` is unavailable: read the file via shell base64. */
-  private async pullViaBase64(remote: string, local: string, timeoutMs: number): Promise<boolean> {
+  private async pullViaBase64(remote: string, local: string, timeoutMs: number,
+    label: string = '截屏调试'): Promise<boolean> {
     try {
       const r = await this.session.shell(`base64 ${remote}`, timeoutMs);
       const out = r.output;
@@ -346,12 +431,12 @@ export class OhosDevice {
         return false;
       }
       if (out.includes('[Fail]') || out.includes('No such file') || out.toLowerCase().includes('base64:')) {
-        this.debugLog(`截屏调试 · base64 输出：${this.firstLine(out)}`);
+        this.debugLog(`${label} · base64 输出：${this.firstLine(out)}`);
         return false;
       }
       const bytes = decodeBase64(out);
       if (bytes.length < 32) {
-        this.debugLog(`截屏调试 · base64 解码结果过小：${bytes.length}`);
+        this.debugLog(`${label} · base64 解码结果过小：${bytes.length}`);
         return false;
       }
       const f = fileIo.openSync(local,
@@ -363,7 +448,7 @@ export class OhosDevice {
       }
       return true;
     } catch (e) {
-      this.debugLog(`截屏调试 · base64 回传失败：${(e as Error).message}`);
+      this.debugLog(`${label} · base64 回传失败：${(e as Error).message}`);
       return false;
     }
   }
@@ -436,8 +521,81 @@ export class OhosDevice {
     return r;
   }
 
-  /** Executes one validated phone action against the phone and returns a receipt. */
+  /**
+   * Own clipboard-paste path for non-ASCII / long text: write the system
+   * pasteboard from this app (Pasteboard API, no permission needed) and then
+   * inject Ctrl+V (falling back to the semantic PASTE key / uinput chord)
+   * into the focused text field. Keeps the model's `input_text` tool call
+   * declaration unchanged.
+   */
+  private async pasteViaClipboard(text: string, id: string): Promise<Receipt> {
+    let clipboardOk = false;
+    let clipboardError = '';
+    try {
+      await setClipboardText(text);
+      clipboardOk = true;
+    } catch (e) {
+      clipboardError = (e as Error).message;
+      try {
+        await sleep(120);
+        await setClipboardText(text);
+        clipboardOk = true;
+      } catch (e2) {
+        clipboardError = (e2 as Error).message;
+      }
+    }
+    if (!clipboardOk) {
+      this.debugLog(`文本粘贴 · 写入系统剪贴板失败：${clipboardError}`);
+      return this.failed(id, '写入系统剪贴板失败');
+    }
+    await sleep(120);
+    let last: Receipt = this.failed(id, '没有可用的粘贴注入通道');
+    if (this.caps.uitestOk) {
+      const shortcut = await this.run(Uitest.uiPasteShortcut(), id, Uitest.parseUiInputReceipt);
+      if (shortcut.ok()) {
+        this.debugLog(`文本粘贴 · 剪贴板+Ctrl+V（${Array.from(text).length} 字符）`);
+        return shortcut;
+      }
+      last = shortcut;
+      this.debugLog(`文本粘贴 · Ctrl+V 回执失败（${shortcut.detail}），尝试 PASTE 键`);
+      const pasteKey = await this.run(Uitest.uiPasteKey(), id, Uitest.parseUiInputReceipt);
+      if (pasteKey.ok()) {
+        this.debugLog('文本粘贴 · 剪贴板+PASTE 键');
+        return pasteKey;
+      }
+      last = pasteKey;
+    }
+    if (this.caps.uinputOk) {
+      this.debugLog('文本粘贴 · uitest 注入失败，尝试 uinput Ctrl+V');
+      const chord = await this.run(Uinput.uiKeyChord([2072, 2038], 60), id, Uinput.parseUinputReceipt);
+      if (chord.ok()) {
+        this.debugLog('文本粘贴 · 剪贴板+uinput Ctrl+V');
+        return chord;
+      }
+      last = chord;
+    }
+    return last;
+  }
+
+  /** Executes one validated phone action using model-space coordinates. */
   async execute(cmd: Cmd, pic: Picture, id: string): Promise<Receipt> {
+    const x = this.physX(cmd.x, pic);
+    const y = this.physY(cmd.y, pic);
+    if (cmd.type === 'tap' || cmd.type === 'double_tap' || cmd.type === 'long_press') {
+      return this.executePhysical(cmd, id, x, y, 0, 0);
+    }
+    if (cmd.type === 'swipe') {
+      return this.executePhysical(cmd, id, x, y, this.physX(cmd.toX, pic), this.physY(cmd.toY, pic));
+    }
+    return this.executePhysical(cmd, id, 0, 0, 0, 0);
+  }
+
+  /**
+   * Executes one validated phone action whose coordinates are already physical
+   * pixels. Hosted Skydive maps video frames directly to the phone's screen and
+   * uses this entry so coordinates are not scaled twice.
+   */
+  async executePhysical(cmd: Cmd, id: string, x: number, y: number, toX: number, toY: number): Promise<Receipt> {
     if (!this.session.isConnected()) {
       return this.failed(id, 'HDC 尚未连接');
     }
@@ -446,8 +604,6 @@ export class OhosDevice {
       case 'tap':
       case 'double_tap':
       case 'long_press': {
-        const x = this.physX(cmd.x, pic);
-        const y = this.physY(cmd.y, pic);
         if (useUinput) {
           let c: string;
           if (cmd.type === 'long_press') {
@@ -477,23 +633,19 @@ export class OhosDevice {
         return r;
       }
       case 'swipe': {
-        const x1 = this.physX(cmd.x, pic);
-        const y1 = this.physY(cmd.y, pic);
-        const x2 = this.physX(cmd.toX, pic);
-        const y2 = this.physY(cmd.toY, pic);
-        if (x1 === x2 && y1 === y2) {
+        if (x === toX && y === toY) {
           return this.failed(id, '坐标超出屏幕范围');
         }
         const duration = Math.max(50, Math.min(2000, cmd.durationMs));
         if (useUinput) {
-          return this.run(Uinput.uiTouchSwipe(x1, y1, x2, y2, duration), id, Uinput.parseUinputReceipt);
+          return this.run(Uinput.uiTouchSwipe(x, y, toX, toY, duration), id, Uinput.parseUinputReceipt);
         }
-        const dist = Math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+        const dist = Math.sqrt((toX - x) * (toX - x) + (toY - y) * (toY - y));
         const velocity = Math.max(200, Math.min(40000, Math.round(dist * 1000 / duration)));
-        const r = await this.run(Uitest.uiSwipe(x1, y1, x2, y2, velocity), id, Uitest.parseUiInputReceipt);
+        const r = await this.run(Uitest.uiSwipe(x, y, toX, toY, velocity), id, Uitest.parseUiInputReceipt);
         if (!r.ok() && this.channel === InputChannel.AUTO && this.caps.uinputOk) {
           this.debugLog(`uitest 滑动失败（${r.detail}），改用 uinput 兜底`);
-          return this.run(Uinput.uiTouchSwipe(x1, y1, x2, y2, duration), id, Uinput.parseUinputReceipt);
+          return this.run(Uinput.uiTouchSwipe(x, y, toX, toY, duration), id, Uinput.parseUinputReceipt);
         }
         return r;
       }
@@ -514,6 +666,15 @@ export class OhosDevice {
         return r;
       }
       case 'input_text': {
+        // Non-ASCII or long text: uitest falls back to its own clipboard+Ctrl+V,
+        // which is unreliable; use our own Pasteboard write + injected paste.
+        if (Uitest.needsClipboardPaste(cmd.text) && (this.caps.uitestOk || this.caps.uinputOk)) {
+          const pasted = await this.pasteViaClipboard(cmd.text, id);
+          if (pasted.ok()) {
+            return pasted;
+          }
+          this.debugLog(`文本粘贴 · 剪贴板路径失败（${pasted.detail}），回退原有文本输入`);
+        }
         if (useUinput) {
           if (!Uinput.isUinputTextSupported(cmd.text)) {
             return this.failed(id, 'uinput 文本仅支持 ASCII 字符，请改用 uitest 通道');

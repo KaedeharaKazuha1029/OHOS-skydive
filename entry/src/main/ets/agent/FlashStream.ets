@@ -17,7 +17,8 @@ interface RawUsage {
 }
 
 interface RawDelta {
-  content?: string;
+  content?: string | null;
+  reasoning_content?: string | null;
 }
 
 interface RawChoice {
@@ -32,7 +33,7 @@ interface RawChunk {
 }
 
 interface RawMessage {
-  content?: string;
+  content?: string | null;
 }
 
 interface RawCompletionChoice {
@@ -202,7 +203,7 @@ export class Reply {
       throw new Error('Unexpected DeepSeek choice');
     }
     const text = choice.delta?.content;
-    if (text !== undefined && text.length > 0) {
+    if (typeof text === 'string' && text.length > 0) {
       if (this.content.length + text.length > MAX_ACTION_BYTES) {
         throw new Error('Oversized DeepSeek action');
       }

@@ -8,6 +8,12 @@
       "abiFilters": [
         "arm64-v8a"
       ]
+    },
+    "resOptions": {
+      // restool drops dotfiles by default; keep the bundled DSH runtime manifest intact.
+      "ignoreResourcePattern": [
+        ".DS_Store"
+      ]
     }
   },
   "buildOptionSet": [

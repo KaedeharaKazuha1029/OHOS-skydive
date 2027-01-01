@@ -1,0 +1,6 @@
+{
+  "name": "libskydive_capture.so",
+  "version": "1.0.0",
+  "description": "OpenAI Skydive-style native H.264 screen capture stream for OHOS",
+  "types": "./index.d.ts"
+}

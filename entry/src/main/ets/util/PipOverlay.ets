@@ -1,91 +1,85 @@
 /**
- * Picture-in-Picture live progress window. While the task runs in background
- * (controlling other apps), this small system PiP window stays visible on top
- * with the live action trajectory; after the task ends it shows the agent's
- * final reply for a few seconds before closing.
+ * Display-only Picture-in-Picture window for Skydive's spoken text replies.
  *
- * The window asks the system for the small PiP preset (defaultWindowSizeType
- * = 1) and uses a compact layout to occupy as little of the screen as
- * possible. (HarmonyOS forbids calling startPiP while the app is in the
- * background, so the window cannot be stopped/restarted around screenshots.)
+ * Voice input is exclusively handled by the floating ball (FlashBall); this PiP
+ * never has microphone controls or voice entry callbacks. It stays on top while
+ * Skydive runs and shows what Skydive is saying (streamed text / text1 replies),
+ * plus a compact status line.
  */
 import { PiPWindow, BuilderNode, NodeController, FrameNode, UIContext } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 
 export class PipProgress {
-  title: string = 'Skydive OHOS';
+  title: string = 'Skydive';
   status: string = '';
   actions: string[] = [];
   result: string = '';
   hint: string = '';
+  speech: string = '';
 
-  constructor(title: string = 'Skydive OHOS', status: string = '', actions: string[] = [],
-    result: string = '', hint: string = '') {
+  constructor(title: string = 'Skydive', status: string = '', actions: string[] = [],
+    result: string = '', hint: string = '', speech: string = '') {
     this.title = title;
     this.status = status;
     this.actions = actions;
     this.result = result;
     this.hint = hint;
+    this.speech = speech;
   }
 }
 
 @Builder
 function pipView(p: PipProgress) {
   Column() {
-    Text(p.title)
-      .fontSize(11)
-      .fontWeight(FontWeight.Bold)
-      .fontColor('#FFFFFF')
-      .maxLines(1)
-      .textOverflow({ overflow: TextOverflow.Ellipsis })
-      .width('100%')
-    if (p.status.length > 0) {
-      Text(p.status)
-        .fontSize(10)
-        .fontColor('#D8E6FF')
+    Row() {
+      Text(p.title)
+        .fontSize(11)
+        .fontWeight(FontWeight.Bold)
+        .fontColor('#FFFFFF')
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .margin({ top: 2 })
-        .width('100%')
-    }
-    if (p.actions.length > 0) {
-      Column({ space: 1 }) {
-        ForEach(p.actions, (line: string, index: number) => {
-          Text(line)
-            .fontSize(9)
-            .fontColor(line.startsWith('✗') ? '#FFB4B4' : '#C9D6EC')
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-        }, (line: string, index: number) => `${index}-${line}`)
+        .layoutWeight(1)
+      if (p.status.length > 0) {
+        Text(p.status)
+          .fontSize(9)
+          .fontColor('#8CC4FF')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .margin({ left: 6 })
       }
-      .width('100%')
-      .margin({ top: 2 })
     }
-    if (p.result.length > 0) {
-      Text(p.result)
-        .fontSize(11)
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+
+    if (p.speech.length > 0) {
+      Text(p.speech)
+        .fontSize(13)
         .fontWeight(FontWeight.Medium)
         .fontColor('#FFFFFF')
-        .maxLines(3)
+        .maxLines(5)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .margin({ top: 3 })
+        .margin({ top: 5 })
         .width('100%')
-    }
-    if (p.hint.length > 0) {
-      Text(p.hint)
-        .fontSize(9)
-        .fontColor('#9FB4D6')
-        .maxLines(1)
+    } else if (p.result.length > 0) {
+      Text(p.result)
+        .fontSize(12)
+        .fontColor('#FFFFFF')
+        .maxLines(5)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .margin({ top: 2 })
+        .margin({ top: 5 })
+        .width('100%')
+    } else {
+      Text('Skydive 说话时会在画中画显示')
+        .fontSize(11)
+        .fontColor('#B8C4D9')
+        .margin({ top: 5 })
         .width('100%')
     }
   }
   .width('100%')
   .height('100%')
-  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-  .backgroundColor('#E6000000')
+  .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+  .backgroundColor('#E6141A26')
   .alignItems(HorizontalAlign.Start)
   .justifyContent(FlexAlign.Center)
 }
@@ -120,21 +114,24 @@ export class PipOverlay {
   private node: PipNodeController = new PipNodeController();
   private active: boolean = false;
   private current: PipProgress = new PipProgress();
+  private starting: boolean = false;
   lastError: string = '';
 
   isActive(): boolean {
-    return this.active;
+    return this.active || this.starting;
   }
 
   async start(context: common.UIAbilityContext, xController: XComponentController,
     initial: PipProgress): Promise<boolean> {
-    if (this.active) {
+    if (this.active || this.starting) {
       this.update(initial);
-      return true;
+      return this.active || this.starting;
     }
+    this.starting = true;
     try {
       if (!PiPWindow.isPiPEnabled()) {
         this.lastError = '系统画中画未开启';
+        this.starting = false;
         return false;
       }
       this.current = initial;
@@ -157,10 +154,12 @@ export class PipOverlay {
       });
       await controller.startPiP();
       this.active = true;
+      this.starting = false;
       return true;
     } catch (e) {
       this.lastError = (e as Error).message;
       this.controller = null;
+      this.starting = false;
       return false;
     }
   }
@@ -177,6 +176,7 @@ export class PipOverlay {
   }
 
   async stop(): Promise<void> {
+    this.starting = false;
     const c = this.controller;
     this.controller = null;
     this.active = false;

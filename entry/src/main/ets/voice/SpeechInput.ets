@@ -20,6 +20,8 @@ import { BusinessError } from '@kit.BasicServicesKit';
 const SAMPLE_RATE = 16000;
 const CHUNK_BYTES = 640;
 const MAX_SEGMENT_MS = 50000;
+/** Pause duration that commits a streaming segment during an active task. */
+const STREAM_IDLE_COMMIT_MS = 1800;
 const RESTART_DELAY_MS = 80;
 const FINISH_TIMEOUT_MS = 2500;
 const START_ACK_TIMEOUT_MS = 2500;
@@ -76,17 +78,38 @@ export class SpeechInput implements speechRecognizer.RecognitionListener {
   private notifyFinal: (text: string) => void;
   private notifyError: (message: string) => void;
   private notifyLog: (line: string) => void;
+  /** 执行中开启流式补充：说话停顿后不点第二次也自动交付当前累积文本并继续聆听。 */
+  private streamingSupplement: boolean = false;
+  private streamCommitTimer: number = -1;
+  private committedOffset: number = 0;
+  private onStreamingSupplement: ((text: string) => void) | null = null;
 
   constructor(onState: (state: string, detail: string) => void,
     onPartial: (text: string) => void,
     onFinal: (text: string) => void,
     onError: (message: string) => void,
-    onLog: (line: string) => void) {
+    onLog: (line: string) => void,
+    onStreamingSupplement?: (text: string) => void) {
     this.notifyState = onState;
     this.notifyPartial = onPartial;
     this.notifyFinal = onFinal;
     this.notifyError = onError;
     this.notifyLog = onLog;
+    this.onStreamingSupplement = onStreamingSupplement !== undefined ? onStreamingSupplement : null;
+  }
+
+  /** 切换流式补充模式：true 时，执行中每说完一段停顿即自动发出。 */
+  setStreamingSupplement(enabled: boolean): void {
+    this.streamingSupplement = enabled;
+    if (!enabled) {
+      this.clearStreamCommitTimer();
+    } else {
+      this.scheduleStreamCommit();
+    }
+  }
+
+  isStreamingSupplement(): boolean {
+    return this.streamingSupplement;
   }
 
   isListening(): boolean {
@@ -316,6 +339,7 @@ export class SpeechInput implements speechRecognizer.RecognitionListener {
 
   private resetGesture(): void {
     this.clearTimers();
+    this.clearStreamCommitTimer();
     this.listening = false;
     this.finishing = false;
     this.segmentActive = false;
@@ -326,6 +350,44 @@ export class SpeechInput implements speechRecognizer.RecognitionListener {
     this.finalText = '';
     this.readAbort = false;
     this.readBytes = 0;
+    this.committedOffset = 0;
+  }
+
+  private clearStreamCommitTimer(): void {
+    if (this.streamCommitTimer >= 0) {
+      clearTimeout(this.streamCommitTimer);
+      this.streamCommitTimer = -1;
+    }
+  }
+
+  /** 有新实时文字时防抖 1.8s，停顿到达即把未提交部分发出去，持续聆听不中断。 */
+  private scheduleStreamCommit(): void {
+    this.clearStreamCommitTimer();
+    if (!this.streamingSupplement || !this.listening || this.finishing || this.completed ||
+      this.onStreamingSupplement === null) {
+      return;
+    }
+    this.streamCommitTimer = setTimeout((): void => {
+      this.streamCommitTimer = -1;
+      this.commitStreamingChunk();
+    }, STREAM_IDLE_COMMIT_MS);
+  }
+
+  private commitStreamingChunk(): void {
+    if (!this.streamingSupplement || this.completed || this.finishing || this.onStreamingSupplement === null) {
+      return;
+    }
+    const live = (this.finalText.length > 0 ? this.finalText : this.partial).trim();
+    const combined = joinSpeechText(this.accumulated, live);
+    const offset = Math.min(this.committedOffset, combined.length);
+    const chunk = combined.substring(offset).trim();
+    // Avoid sending a 1-char punctuation noise (e.g. "。" from environment noise).
+    const meaningful = Array.from(chunk).filter((ch: string): boolean => /[A-Za-z0-9一-龥]/.test(ch)).length;
+    if (meaningful >= 2) {
+      this.committedOffset = combined.length;
+      this.onStreamingSupplement(chunk);
+      this.notifyLog(`流式语音补充已自动发送（${chunk.length} 字，无需点第二次）`);
+    }
   }
 
   private abortStart(message: string): void {
@@ -338,6 +400,7 @@ export class SpeechInput implements speechRecognizer.RecognitionListener {
     this.partial = '';
     this.finalText = '';
     this.clearTimers();
+    this.clearStreamCommitTimer();
     this.releaseCapturer(false);
     this.notifyError(message);
   }
@@ -447,6 +510,10 @@ export class SpeechInput implements speechRecognizer.RecognitionListener {
     }
     this.partial = '';
     this.finalText = '';
+    // Segment boundary commits immediately in streaming-supplement mode.
+    if (this.streamingSupplement && this.listening && !this.finishing && !this.completed) {
+      this.commitStreamingChunk();
+    }
   }
 
   /**
@@ -541,6 +608,7 @@ export class SpeechInput implements speechRecognizer.RecognitionListener {
     this.finalText = '';
     this.clearTimers();
     this.releaseCapturer(true);
+    this.clearStreamCommitTimer();
     this.notifyState('idle', text.length > 0 ? '识别完成' : '未识别到内容');
     this.notifyLog(`${detail} · 识别 ${charCount(text)} 字`);
     this.notifyFinal(text);
@@ -659,6 +727,7 @@ export class SpeechInput implements speechRecognizer.RecognitionListener {
       if (!this.finishing && this.listening) {
         const live = this.finalText.length > 0 ? this.finalText : this.partial;
         this.notifyPartial(joinSpeechText(this.accumulated, live));
+        this.scheduleStreamCommit();
       }
     }
     if (result.isLast) {
@@ -703,6 +772,7 @@ export class SpeechInput implements speechRecognizer.RecognitionListener {
     this.partial = '';
     this.finalText = '';
     this.clearTimers();
+    this.clearStreamCommitTimer();
     this.releaseCapturer(true);
     if (text.length > 0) {
       this.notifyState('idle', `识别中断，保留已识别内容 · ${errorMessage}`);

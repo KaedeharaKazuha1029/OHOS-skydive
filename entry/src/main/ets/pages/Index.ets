@@ -6,6 +6,9 @@ import { AppSettings, InputChannel } from '../model/Types';
 import { FlashClient } from '../agent/FlashClient';
 import { QuestionError, RunBook, RunReport, StoppedError, TrajectoryTurn } from '../agent/RunBook';
 import { RunOptions, runTask } from '../agent/AgentLoop';
+import { DshLoopEnv, runDshTask } from '../agent/DshLoop';
+import { RelaySession, RelayConfig } from '../host/RelaySession';
+import { SYSTEM_PROMPT } from '../agent/Prompt';
 import { HdcSession } from '../control/HdcSession';
 import { Capabilities, OhosDevice } from '../control/OhosDevice';
 import {
@@ -21,7 +24,6 @@ import { PipOverlay, PipProgress } from '../util/PipOverlay';
 import { BackgroundKeeper } from '../util/BackgroundKeeper';
 import { FlashBall } from '../voice/FlashBall';
 import { SpeechInput } from '../voice/SpeechInput';
-import { VoicePip, VoicePipState } from '../voice/VoicePip';
 
 interface ChannelOption {
   value: string;
@@ -32,6 +34,18 @@ const CHANNEL_OPTIONS: ChannelOption[] = [
   { value: InputChannel.AUTO, label: '自动' },
   { value: InputChannel.UITEST, label: 'uitest' },
   { value: InputChannel.UINPUT, label: 'uinput' }
+];
+
+interface EffortOption {
+  value: string;
+  label: string;
+}
+
+const THINKING_OPTIONS: EffortOption[] = [
+  { value: 'off', label: '关' },
+  { value: 'low', label: '低' },
+  { value: 'high', label: '高' },
+  { value: 'max', label: '最大' }
 ];
 
 // skydive-flash conventions: model image keeps the shorter side at 720 px.
@@ -88,6 +102,8 @@ class SessionRecord {
   notes: string[] = [];
   runSeq: number = 0;
   rev: number = 0;
+  mode: string = 'skydive'; // skydive | dsh
+  dshSessionId: string = ''; // embedded DSH engine session for this chat session
 }
 
 /** Local run report: logs everything and feeds structured trajectory turns to the chat. */
@@ -187,6 +203,15 @@ struct Index {
   @State endpoint: string = '';
   @State apiKey: string = '';
   @State maxTurnsInput: string = '512';
+  @State actionDelayInput: string = '200';
+  @State promptText: string = '';
+  @State uiTreeEnabled: boolean = true;
+  @State thinkingEffort: string = 'off';
+  @State webToolsEnabled: boolean = true;
+  @State agentMode: string = 'skydive';
+  @State backendMode: string = 'deepseek';
+  @State relayKey: string = '';
+  @State relayEndpoint: string = 'https://api.7maoo.com';
   @State channel: string = InputChannel.AUTO;
   @State statusText: string = '空闲';
   @State statusKind: string = 'idle';
@@ -212,9 +237,7 @@ struct Index {
   @State ballEnabled: boolean = false;
   @State ballBusy: boolean = false;
   @State ballError: string = '';
-  @State voicePipEnabled: boolean = false;
-  @State voicePipBusy: boolean = false;
-  @State voicePipError: string = '';
+  @State pipManualEnabled: boolean = false;
   @State voiceStatusText: string = '';
   @State voiceListening: boolean = false;
   @State voiceStage: string = 'idle';
@@ -241,9 +264,9 @@ struct Index {
   private currentBook: RunBook | null = null;
   private liveTrace: ChatItem | null = null;
   private liveSessionId: string = '';
-  private voicePipXController: XComponentController = new XComponentController();
   private ball: FlashBall | null = null;
-  private voicePip: VoicePip | null = null;
+  private pipSpeechText: string = '';
+  private micPausedForSpeech: boolean = false;
   private speech: SpeechInput | null = null;
   private voiceBase: string = '';
   private voiceLiveText: string = '';
@@ -261,6 +284,7 @@ struct Index {
   private lastTiming: string = '';
   private lanHub: LanHub | null = null;
   private lanServer: LanServer | null = null;
+  private relaySession: RelaySession = new RelaySession();
 
   aboutToAppear(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -273,6 +297,18 @@ struct Index {
     this.apiKey = this.settings.apiKey;
     this.channel = this.settings.channel;
     this.maxTurnsInput = `${this.settings.maxTurns}`;
+    this.actionDelayInput = `${this.settings.actionDelayMs}`;
+    this.uiTreeEnabled = this.settings.uiTreeEnabled;
+    this.thinkingEffort = this.settings.thinkingEffort;
+    this.webToolsEnabled = this.settings.webToolsEnabled;
+    this.agentMode = this.settings.agentMode;
+    this.backendMode = this.settings.backendMode;
+    this.relayKey = this.settings.relayKey;
+    this.relayEndpoint = this.settings.relayEndpoint;
+    if (this.settings.systemPrompt.trim().length === 0) {
+      this.settings.systemPrompt = SYSTEM_PROMPT;
+    }
+    this.promptText = this.settings.systemPrompt;
     this.detectScreenSize();
     this.log.configure(this.filesDir);
     this.log.setListener(() => {
@@ -284,7 +320,6 @@ struct Index {
     this.initSessions();
     this.keeper = new BackgroundKeeper(this.log);
     this.ball = new FlashBall(this.log);
-    this.voicePip = new VoicePip(this.log);
     this.speech = new SpeechInput(
       (state: string, detail: string): void => {
         this.handleSpeechState(state, detail);
@@ -300,8 +335,10 @@ struct Index {
       },
       (line: string): void => {
         this.log.debug(line);
-      }
-    );
+      },
+      (chunk: string): void => {
+        this.handleStreamingSpeechChunk(chunk);
+      });
     this.log.info('Skydive OHOS 启动（端侧代理，无电脑依赖）');
     try {
       this.session.init(this.filesDir, this.settings.hdcPort);
@@ -380,28 +417,53 @@ struct Index {
     if (!this.pipOverlay.isActive()) {
       return;
     }
-    const shown: string[] = [];
-    const start = Math.max(0, this.pipActions.length - 3);
-    for (let i = start; i < this.pipActions.length; i++) {
-      shown.push(this.pipActions[i]);
+    const status = this.pipStatus.length > 0 ? this.pipStatus : '执行中';
+    this.pipOverlay.update(new PipProgress('Skydive', status, [], '', '', this.pipSpeechText));
+  }
+
+  private onModelSpeech(text: string): void {
+    const clean = text.trim();
+    if (clean.length === 0) {
+      return;
     }
-    this.pipOverlay.update(new PipProgress('Skydive · 行动轨迹',
-      this.pipStatus.length > 0 ? this.pipStatus : '正在准备…', shown, '', ''));
+    this.pipSpeechText = this.pipSpeechText.length > 0 ? `${this.pipSpeechText}\n${clean}` : clean;
+    // Keep last 1200 chars so long conversations remain readable.
+    if (this.pipSpeechText.length > 1200) {
+      this.pipSpeechText = this.pipSpeechText.substring(this.pipSpeechText.length - 1200);
+    }
+    this.voiceFinalText = clean;
+    if (this.pipSpeechText !== '') {
+      this.updatePipRunning();
+    }
+    // Also surface the latest reply into the active chat session.
+    const session = this.sessionById(this.liveSessionId);
+    if (session !== null) {
+      const item = new ChatItem();
+      item.id = ++this.chatSeq;
+      item.role = 'agent';
+      item.kind = 'text';
+      item.title = 'Skydive';
+      item.text = clean;
+      item.time = this.clockNow();
+      item.rev = 1;
+      session.messages.push(item);
+      this.touchSession(session);
+      if (session.id === this.activeSessionId) {
+        this.chatItems = session.messages.slice();
+      }
+      this.bumpWeb();
+      this.scrollChatSoon();
+    }
+    this.log.info(`Skydive 回复 · ${clean}`);
   }
 
   private showPipFinal(stateLabel: string, text: string): void {
     if (!this.pipOverlay.isActive()) {
       return;
     }
-    const shown: string[] = [];
-    const start = Math.max(0, this.pipActions.length - 2);
-    for (let i = start; i < this.pipActions.length; i++) {
-      shown.push(this.pipActions[i]);
-    }
-    const summary = text.length > 160 ? `${text.substring(0, 160)}…` : text;
-    this.pipOverlay.update(new PipProgress(`Skydive · ${stateLabel}`, '', shown, summary,
-      '点击画中画返回应用'));
-    this.schedulePipStop(RESULT_HOLD_MS);
+    const shown = text.length > 500 ? text.substring(text.length - 500) : text;
+    this.pipOverlay.update(new PipProgress('Skydive', stateLabel, [], shown, '', shown));
+    this.schedulePipStop(30000);
   }
 
   private schedulePipStop(delayMs: number): void {
@@ -571,6 +633,8 @@ struct Index {
         s.instruction = item.instruction !== undefined ? item.instruction : '';
         s.state = item.state !== undefined ? item.state : '空闲';
         s.result = item.result !== undefined ? item.result : '';
+        s.mode = item.mode === 'dsh' ? 'dsh' : 'skydive';
+        s.dshSessionId = item.dshSessionId !== undefined ? item.dshSessionId : '';
         s.notes = item.notes !== undefined && Array.isArray(item.notes) ? item.notes.slice() : [];
         s.runSeq = item.runSeq !== undefined && item.runSeq > 0 ? item.runSeq : 0;
         s.rev = 1;
@@ -942,7 +1006,7 @@ struct Index {
     return view;
   }
 
-  private validateLaunch(rawText: string): string {
+  private validateLaunch(rawText: string, requireDevice: boolean = true): string {
     const text = rawText.trim();
     if (text.length === 0) {
       return '任务为空';
@@ -950,7 +1014,7 @@ struct Index {
     if (this.running) {
       return '任务已在执行中';
     }
-    if (this.device === null || !this.session.isConnected()) {
+    if (requireDevice && (this.device === null || !this.session.isConnected())) {
       return '请先连接本机无线调试（HDC 尚未连接）';
     }
     if (this.apiKey.trim().length === 0) {
@@ -1145,6 +1209,106 @@ struct Index {
     this.applySettingsFromFields(true);
   }
 
+  private parseActionDelayMs(): number {
+    const raw = this.actionDelayInput.trim();
+    if (raw.length === 0) {
+      return 200;
+    }
+    const parsed = parseInt(raw, 10);
+    if (isNaN(parsed)) {
+      return 200;
+    }
+    if (parsed < 0) {
+      return 0;
+    }
+    if (parsed > 10000) {
+      return 10000;
+    }
+    return parsed;
+  }
+
+  private stepActionDelay(delta: number): void {
+    let next = this.parseActionDelayMs() + delta;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > 10000) {
+      next = 10000;
+    }
+    this.actionDelayInput = `${next}`;
+    this.applySettingsFromFields(true);
+  }
+
+  private savePrompt(): void {
+    this.applySettingsFromFields(true);
+    this.log.info('系统提示词已保存');
+  }
+
+  private resetPromptToDefault(): void {
+    this.promptText = SYSTEM_PROMPT;
+    this.applySettingsFromFields(true);
+    this.log.info('系统提示词已恢复默认');
+  }
+
+  private toggleUiTree(): void {
+    this.uiTreeEnabled = !this.uiTreeEnabled;
+    this.applySettingsFromFields(true);
+    this.log.info(`控件树：${this.uiTreeEnabled ? '已开启（按需获取）' : '已关闭'}`);
+  }
+
+  private treeModeText(): string {
+    return this.settings.uiTreeEnabled ? '开启（按需获取）' : '关闭';
+  }
+
+  private thinkingLabel(effort: string): string {
+    if (effort === 'low') {
+      return '低';
+    }
+    if (effort === 'high') {
+      return '高';
+    }
+    if (effort === 'max') {
+      return '最大';
+    }
+    return '关闭';
+  }
+
+  private setAgentMode(mode: string): void {
+    if (this.running) {
+      return;
+    }
+    this.agentMode = mode === 'dsh' ? 'dsh' : 'skydive';
+    this.applySettingsFromFields(true);
+    this.log.info(`执行模式：${this.agentMode === 'dsh' ? 'DSH 后台' : 'Skydive'}`);
+  }
+
+  private setBackendMode(mode: string): void {
+    if (this.running) {
+      return;
+    }
+    this.backendMode = mode === 'relay' ? 'relay' : 'deepseek';
+    this.applySettingsFromFields(true);
+    this.log.info(`后端模式：${this.backendMode === 'relay' ? '中转站 Skydive（7maoo 托管）' : '本机 DeepSeek（Skydive / DSH）'}`);
+  }
+
+  private setThinkingEffort(effort: string): void {
+    if (this.running) {
+      return;
+    }
+    this.thinkingEffort = effort;
+    this.applySettingsFromFields(true);
+    this.log.info(`Skydive 思考深度：${this.thinkingLabel(effort)}`);
+  }
+
+  private toggleWebTools(): void {
+    if (this.running) {
+      return;
+    }
+    this.webToolsEnabled = !this.webToolsEnabled;
+    this.applySettingsFromFields(true);
+    this.log.info(`联网工具（web_search / web_fetch）：${this.webToolsEnabled ? '已开启' : '已关闭'}`);
+  }
+
   private async sleep(ms: number): Promise<void> {
     return new Promise<void>((resolve: () => void) => {
       setTimeout(resolve, Math.max(0, ms));
@@ -1160,6 +1324,17 @@ struct Index {
     s.shortSide = MODEL_SHORT_SIDE;
     s.maxTurns = this.parseMaxTurns();
     this.maxTurnsInput = `${s.maxTurns}`;
+    s.actionDelayMs = this.parseActionDelayMs();
+    this.actionDelayInput = `${s.actionDelayMs}`;
+    s.systemPrompt = this.promptText.trim().length > 0 ? this.promptText : SYSTEM_PROMPT;
+    this.promptText = s.systemPrompt;
+    s.uiTreeEnabled = this.uiTreeEnabled;
+    s.thinkingEffort = this.thinkingEffort;
+    s.webToolsEnabled = this.webToolsEnabled;
+    s.agentMode = this.agentMode;
+    s.backendMode = this.backendMode;
+    s.relayKey = this.relayKey.trim();
+    s.relayEndpoint = this.relayEndpoint.trim();
     if (this.device !== null) {
       this.device.setChannel(s.channel);
       this.device.setShortSide(s.shortSide);
@@ -1199,7 +1374,7 @@ struct Index {
 
   /** Keeps the process alive while the LAN service or voice entries are on. */
   private async releaseKeepAlive(): Promise<void> {
-    if (this.lanEnabled || this.ballEnabled || this.voicePipEnabled) {
+    if (this.lanEnabled || this.ballEnabled || this.pipManualEnabled) {
       return;
     }
     await this.stopKeepAlive();
@@ -1492,8 +1667,10 @@ struct Index {
     this.lastLaunchError = '';
     this.applySettingsFromFields(true);
     const text = rawText.trim();
-    const err = this.validateLaunch(text);
-    if (err.length > 0) {
+    const relay = this.backendMode === 'relay';
+    const mode = relay ? 'relay' : (this.agentMode === 'dsh' ? 'dsh' : 'skydive');
+    const err = this.validateLaunch(text, relay || mode !== 'dsh');
+    if (err.length > 0 && !relay) {
       this.lastLaunchError = err;
       this.log.error(err);
       if (err.includes('API Key')) {
@@ -1501,9 +1678,26 @@ struct Index {
       }
       return false;
     }
+    if (text.length === 0 || this.running) {
+      this.lastLaunchError = err.length > 0 ? err : '任务为空或已在执行中';
+      this.log.error(this.lastLaunchError);
+      return false;
+    }
+    if (relay && this.relayKey.trim().length === 0) {
+      this.lastLaunchError = '请在设置里填写中转站 Skydive API Key（7maoo）';
+      this.log.error(this.lastLaunchError);
+      this.showSettings = true;
+      return false;
+    }
+    if (mode === 'dsh' && this.abilityContext === null) {
+      this.lastLaunchError = '应用上下文尚未就绪，无法启动内嵌 DSH 引擎';
+      this.log.error(this.lastLaunchError);
+      return false;
+    }
     let model: FlashClient;
     try {
-      model = FlashClient.fromKey(this.apiKey.trim());
+      const key = relay && this.apiKey.trim().length === 0 ? 'sk-relay-placeholder' : this.apiKey.trim();
+      model = FlashClient.fromKey(key);
     } catch (e) {
       this.lastLaunchError = (e as Error).message;
       this.log.error(this.lastLaunchError);
@@ -1532,6 +1726,7 @@ struct Index {
     session.instruction = instruction;
     session.state = '执行中';
     session.result = '';
+    session.mode = mode;
     session.runSeq += 1;
     if (session.hubId.length === 0) {
       session.hubId = this.newHubId();
@@ -1555,9 +1750,12 @@ struct Index {
     this.taskText = '';
     this.voiceBase = '';
 
-    const device = this.device as OhosDevice;
-    device.setChannel(this.channel);
-    device.setShortSide(this.settings.shortSide);
+    let device: OhosDevice | null = null;
+    if (mode !== 'dsh') {
+      device = this.device as OhosDevice;
+      device.setChannel(this.channel);
+      device.setShortSide(this.settings.shortSide);
+    }
     this.cancelFlag = false;
     this.runPaused = false;
     this.runStopping = false;
@@ -1582,17 +1780,44 @@ struct Index {
     const opts = new RunOptions();
     opts.mode = 'auto';
     opts.maxTurns = this.settings.maxTurns;
-    this.log.info(`任务开始 · 会话 ${session.title} · 模型 deepseek-flash · 通道 ${this.channel} · 最多 ${opts.maxTurns} 轮 · 屏幕 ${this.screenText} · 模型画面短边 ${this.settings.shortSide}px（自动）`);
-    model.warmup().then(() => {
-      this.log.debug('连接预热 · 成功');
-    }).catch((_e: Object) => {
-      this.log.debug('连接预热 · 未完成，使用正常请求');
-    });
+    opts.actionDelayMs = this.settings.actionDelayMs;
+    opts.systemPrompt = this.settings.systemPrompt.length > 0 ? this.settings.systemPrompt : SYSTEM_PROMPT;
+    opts.uiTreeEnabled = this.settings.uiTreeEnabled;
+    opts.thinkingEffort = this.settings.thinkingEffort;
+    opts.webToolsEnabled = this.settings.webToolsEnabled;
+    const modeText = mode === 'dsh' ? '内嵌 DSH' : 'Skydive';
+    const thinkingText = this.thinkingLabel(this.settings.thinkingEffort);
+    if (mode === 'dsh') {
+      this.log.info(`任务开始 · 会话 ${session.title} · 模式 ${modeText} · 引擎 dsh-Go 内嵌运行时 · 思考深度 ${thinkingText} · 工作区 DSH 引擎沙箱`);
+    } else {
+      this.log.info(`任务开始 · 会话 ${session.title} · 模式 ${modeText} · 模型 deepseek-flash · 通道 ${this.channel} · 最多 ${opts.maxTurns} 轮 · 执行延时 ${opts.actionDelayMs} ms · 思考深度 ${thinkingText} · 联网工具 ${opts.webToolsEnabled ? '开' : '关'} · 控件树 ${this.treeModeText()} · 屏幕 ${this.screenText} · 模型画面短边 ${this.settings.shortSide}px（自动）`);
+    }
+    if (mode !== 'dsh') {
+      model.warmup().then(() => {
+        this.log.debug('连接预热 · 成功');
+      }).catch((_e: Object) => {
+        this.log.debug('连接预热 · 未完成，使用正常请求');
+      });
+    }
+    let dshEnv: DshLoopEnv | undefined = undefined;
+    if (mode === 'dsh' && this.abilityContext !== null) {
+      const ctx: common.Context = this.abilityContext;
+      dshEnv = {
+        context: ctx,
+        apiKey: this.apiKey.trim(),
+        engineSessionId: session.dshSessionId,
+        setEngineSessionId: (id: string): void => {
+          session.dshSessionId = id;
+          this.touchSession(session);
+        }
+      };
+    }
     const reporter = new LocalRunReporter(this.log, (step: TrajectoryTurn): void => {
       this.onLocalRunTurn(step);
     });
     this.executeRun(instruction, device, model, book, reporter, opts, () => this.cancelFlag,
-      (): boolean => this.runPaused, (): string => this.takeVoiceSupplement())
+      (): boolean => this.runPaused, (): string => this.takeVoiceSupplement(), mode === 'dsh', dshEnv,
+      relay)
       .then((result: string): void => {
         this.statusKind = 'done';
         this.statusText = '已完成';
@@ -1620,6 +1845,12 @@ struct Index {
   }
 
   private onLocalRunTurn(step: TrajectoryTurn): void {
+    if (step.kind === 'finish' || step.kind === 'ask') {
+      const spoken = step.detail.length > 0 ? step.detail : step.action;
+      if (spoken.length > 0) {
+        this.onModelSpeech(spoken);
+      }
+    }
     const trace = this.liveTrace;
     if (trace === null) {
       return;
@@ -1766,6 +1997,10 @@ struct Index {
     this.runPaused = false;
     this.runStopping = false;
     this.voiceRunDetail = '';
+    this.micPausedForSpeech = false;
+    if (this.speech !== null) {
+      this.speech.setStreamingSupplement(false);
+    }
     if (kind === 'done') {
       this.voiceStatusText = '任务已完成';
       this.voiceFinalText = value;
@@ -1800,39 +2035,36 @@ struct Index {
   }
 
   /** Shared visible execution wrapper: PiP preview, keep-alive, background, cleanup. */
-  private async executeRun(task: string, device: OhosDevice, model: FlashClient, book: RunBook,
+  private async executeRun(task: string, device: OhosDevice | null, model: FlashClient, book: RunBook,
     report: RunReport, opts: RunOptions, isCancelled: () => boolean,
-    isPaused?: () => boolean, takeSupplement?: () => string): Promise<string> {
-    let keepVoicePip = false;
+    isPaused?: () => boolean, takeSupplement?: () => string, dshMode: boolean = false,
+    dshEnv?: DshLoopEnv, relayMode: boolean = false): Promise<string> {
     let finalState = '';
     let finalText = '';
     try {
-      keepVoicePip = this.voicePipEnabled && this.voicePip !== null && this.voicePip.isActive();
-      if (keepVoicePip) {
-        // Only one PiP window can be shown: keep the voice entry visible so
-        // its mic stays available for interjecting while the task runs, and
-        // show progress in its custom UI instead of opening the preview PiP.
-        this.log.info('任务开始，保留画中画语音入口（执行中点麦克风可语音插队）');
-      } else {
-        const ctx = this.abilityContext;
-        if (ctx !== null) {
-          if (this.pipStopTimer >= 0) {
-            clearTimeout(this.pipStopTimer);
-            this.pipStopTimer = -1;
-          }
-          this.pipStatus = `任务：${task.substring(0, 64)}`;
-          this.pipActions = [];
-          const initial = new PipProgress('Skydive · 行动轨迹', this.pipStatus, [], '', '');
-          const pipOk = await this.pipOverlay.start(ctx, this.pipXController, initial);
-          if (pipOk) {
-            this.pipOverlay.update(initial);
-          }
-          this.log.info(pipOk ? '小窗画中画已启动（显示行动轨迹与最终输出）' :
-            `画中画预览不可用：${this.pipOverlay.lastError}`);
+      const ctx = this.abilityContext;
+      if (ctx !== null) {
+        if (this.pipStopTimer >= 0) {
+          clearTimeout(this.pipStopTimer);
+          this.pipStopTimer = -1;
         }
+        this.pipStatus = '准备中';
+        this.pipSpeechText = '';
+        this.pipActions = [];
+        const initial = new PipProgress('Skydive', '连接中', [], '', '', '');
+        const pipOk = await this.pipOverlay.start(ctx, this.pipXController, initial);
+        this.log.info(pipOk ? 'Skydive 文字画中画已启动' :
+          `画中画不可用：${this.pipOverlay.lastError}`);
       }
+      // Enable streaming voice supplements while task is active.
+      if (this.speech !== null) {
+        this.speech.setStreamingSupplement(true);
+      }
+      this.updateVoiceEntryUi();
       const kept = await this.startKeepAlive();
-      if (kept && this.abilityContext !== null) {
+      // Relay mode needs the app in the foreground for the system screen-capture
+      // consent dialog; it moves to background after consent resolves.
+      if (kept && this.abilityContext !== null && !relayMode) {
         try {
           this.log.info('已申请后台保活，切换到后台执行任务（可点通知或画中画返回）');
           await this.abilityContext.moveAbilityToBackground();
@@ -1843,8 +2075,12 @@ struct Index {
       } else if (!kept) {
         this.log.debug('未获得后台保活；建议保持本应用在前台或缩短任务');
       }
-      const result = await runTask(task, device, model, book, report, opts, isCancelled, isPaused,
-        takeSupplement);
+      const result = relayMode ?
+        await this.runRelayTask(task, device as OhosDevice, report, isCancelled, isPaused, takeSupplement) :
+        (dshMode ?
+          await runDshTask(task, report, opts, isCancelled, isPaused, takeSupplement, dshEnv) :
+          await runTask(task, device as OhosDevice, model, book, report, opts, isCancelled, isPaused,
+            takeSupplement));
       finalState = '已完成';
       finalText = result;
       return result;
@@ -1861,16 +2097,86 @@ struct Index {
       }
       throw e as Error;
     } finally {
-      if (!keepVoicePip && finalState.length > 0) {
-        this.showPipFinal(finalState, finalText);
+      if (this.speech !== null) {
+        this.speech.setStreamingSupplement(false);
+      }
+      if (finalState.length > 0) {
+        if (this.pipSpeechText.length === 0 && finalText.length > 0 && this.relaySession.isRunning() === false) {
+          this.pipSpeechText = finalText;
+        }
+        this.showPipFinal(finalState, this.pipSpeechText.length > 0 ? this.pipSpeechText : finalText);
       }
       await this.releaseKeepAlive();
-      await device.cleanup();
+      if (device !== null) {
+        await device.cleanup();
+      }
     }
+  }
+
+  private async runRelayTask(task: string, device: OhosDevice, report: RunReport,
+    isCancelled: () => boolean, isPaused?: () => boolean, takeSupplement?: () => string): Promise<string> {
+    const cfg: RelayConfig = {
+      key: this.relayKey.trim(),
+      endpoint: this.relayEndpoint.trim(),
+      reasoningEffort: this.thinkingEffort === 'off' ? 'low' : this.thinkingEffort,
+      width: 720,
+      height: 1634
+    };
+    this.relaySession.onSpeech = (text: string): void => {
+      this.onModelSpeech(text);
+    };
+    this.relaySession.start(task, device, report, cfg);
+    report.debug('中转站 Skydive · 已发起托管 WebRTC 会话（¥0.07/分钟，断连即停）');
+    // Keep foreground until system display-capture consent settles or channel opens.
+    let movedToBack = false;
+    while (this.relaySession.isRunning()) {
+      if (isCancelled()) {
+        this.relaySession.stop();
+        break;
+      }
+      if (this.speech !== null && this.speech.isListening() && !this.micPausedForSpeech) {
+        this.relaySession.setMicPaused(true);
+        this.micPausedForSpeech = true;
+      }
+      if (!movedToBack && this.relaySession.isCaptureStarted() && this.abilityContext !== null) {
+        movedToBack = true;
+        try {
+          await this.abilityContext.moveAbilityToBackground();
+        } catch (_e) {
+          // keep running in foreground if background transition fails
+        }
+      }
+      if (takeSupplement !== undefined) {
+        const extra = takeSupplement().trim();
+        if (extra.length > 0) {
+          // Strip internal UI prefix before forwarding user words to the hosted model.
+          const parts = extra.split('\n');
+          const cleaned = parts.filter((line: string): boolean =>
+            line !== '用户补充或回答' && !line.startsWith('用户纠偏：')).join('\n').trim();
+          const forwardText = cleaned.length > 0 ? cleaned : extra;
+          report.status('已收到用户补充');
+          this.relaySession.supplement(forwardText);
+        }
+      }
+      await this.sleep(200);
+    }
+    if (this.relaySession.lastError.length > 0) {
+      throw new Error(`中转站 Skydive 失败：${this.relaySession.lastError}`);
+    }
+    if (isCancelled()) {
+      throw new StoppedError();
+    }
+    return '中转站 Skydive 会话已结束';
   }
 
   private stopTask(): void {
     if (!this.running) {
+      return;
+    }
+    if (this.backendMode === 'relay') {
+      this.cancelFlag = true;
+      this.relaySession.stop();
+      this.log.info('已请求停止中转站 Skydive 会话（关闭 WebRTC 连接即停止计费）');
       return;
     }
     if (!this.cancelFlag) {
@@ -2002,7 +2308,7 @@ struct Index {
       this.lanPhase = '';
       this.lanStatus = '';
       this.log.info('局域网服务已关闭（已在执行的任务不受影响）');
-      if (!this.running && !this.ballEnabled && !this.voicePipEnabled) {
+      if (!this.running && !this.ballEnabled) {
         await this.stopKeepAlive();
       }
     } catch (e) {
@@ -2028,10 +2334,6 @@ struct Index {
     if (ball !== null) {
       ball.hide();
     }
-    const pip = this.voicePip;
-    if (pip !== null) {
-      pip.stop();
-    }
   }
 
   private handleSpeechState(state: string, detail: string): void {
@@ -2047,6 +2349,7 @@ struct Index {
       } else {
         this.updateVoiceEntryUi();
       }
+      this.syncMicPriorityForSpeech();
       return;
     }
     if (state === 'stopping' || state === 'idle' || state === 'error') {
@@ -2068,46 +2371,70 @@ struct Index {
         }
         return;
       }
-      this.setVoiceStage(this.running && this.localRunActive ? 'running' : 'idle');
+      this.setVoiceStage(this.isTaskExecuting() ? 'running' : 'idle');
     }
+    this.syncMicPriorityForSpeech();
   }
 
   private handleSpeechPartial(text: string): void {
     this.voiceLiveText = text;
-    this.taskText = appendSpeechText(this.voiceBase, text);
+    if (!this.isTaskExecuting()) {
+      this.taskText = appendSpeechText(this.voiceBase, text);
+    }
     this.updateVoiceEntryUi();
+  }
+
+  private isTaskExecuting(): boolean {
+    return (this.running && this.localRunActive) || this.relaySession.isRunning();
+  }
+
+  /** Called by SpeechInput in streaming-supplement mode (no second tap needed). */
+  private handleStreamingSpeechChunk(chunk: string): void {
+    const text = chunk.trim();
+    if (text.length === 0) {
+      return;
+    }
+    if (this.isTaskExecuting()) {
+      this.queueSupplement(text, false, '语音');
+      this.voiceStatusText = `执行中 · 已追加语音：${text}`;
+      this.log.info(`流式语音追加 · 执行中已接收 · ${text}`);
+      this.setVoiceStage('running');
+      this.updatePipRunning();
+    }
   }
 
   private handleSpeechFinal(text: string): void {
     const finalText = text.trim();
     this.voiceLiveText = '';
     if (finalText.length === 0) {
-      this.taskText = this.voiceBase;
-      this.voiceStatusText = '未识别到内容，未发送';
-      this.setVoiceStage(this.running && this.localRunActive ? 'running' : 'idle');
+      if (!this.isTaskExecuting()) {
+        this.taskText = this.voiceBase;
+      }
+      this.voiceStatusText = this.isTaskExecuting() ? '执行中（本轮无新语音）' : '未识别到内容，未发送';
+      this.setVoiceStage(this.isTaskExecuting() ? 'running' : 'idle');
       return;
     }
-    if (this.running && this.localRunActive) {
-      // 执行中再次语音：只插队到当前任务，不新开任务/会话。
+    if (this.isTaskExecuting()) {
       this.queueSupplement(finalText, false, '语音');
       this.taskText = this.voiceBase;
-      this.voiceStatusText = '插队成功：已并入当前会话任务（下一轮生效）';
-      this.log.info(`语音插队 · 已送入执行中的任务 · ${finalText}`);
-      this.setVoiceStage('queued');
+      this.voiceStatusText = `执行中 · 已追加：${finalText}`;
+      this.log.info(`语音追加 · 已送入执行中的会话 · ${finalText}`);
+      this.setVoiceStage('running');
       return;
     }
-    this.taskText = appendSpeechText(this.voiceBase, finalText);
     if (this.running) {
-      this.voiceStatusText = '当前为局域网任务，暂不支持语音插队（内容已回填任务框）';
+      this.taskText = appendSpeechText(this.voiceBase, finalText);
+      this.voiceStatusText = '当前为局域网任务，暂不支持语音追加（内容已回填任务框）';
       this.log.info('语音输入 · 局域网任务执行中，仅回填任务框');
       this.updateVoiceEntryUi();
       return;
     }
+    this.taskText = appendSpeechText(this.voiceBase, finalText);
     const launched = this.submitTask(this.taskText.trim(), '语音输入');
     if (launched) {
-      this.voiceStatusText = '发送成功，任务执行中';
-      this.log.info(`语音发送 · 已自动提交任务 · ${finalText}`);
-      this.setVoiceStage('sent');
+      this.voiceStatusText = '已提交首轮任务，执行中';
+      this.log.info(`语音发送 · 已提交首轮任务 · ${finalText}`);
+      this.setVoiceStage('running');
     } else {
       this.voiceStatusText = `发送失败：${this.lastLaunchError}（识别内容已保留在任务框）`;
       this.log.error(`语音发送失败 · ${this.lastLaunchError}`);
@@ -2121,64 +2448,49 @@ struct Index {
     this.voiceListening = false;
     const keeper = this.keeper;
     if (keeper !== null) {
-      keeper.setAudioRecording(false).catch((_e: Object): void => {
-      });
+      keeper.setAudioRecording(false).catch((_e: Object): void => {});
     }
-    this.setVoiceStage(this.running && this.localRunActive ? 'running' : 'idle');
+    this.setVoiceStage(this.isTaskExecuting() ? 'running' : 'idle');
   }
 
-  /** Shows a short green flash (sent/queued) and then falls back to running/idle. */
+  /** Keeps the stage aligned with whether the agent is currently executing. */
   private setVoiceStage(stage: string): void {
     if (this.sentFlashTimer >= 0) {
       clearTimeout(this.sentFlashTimer);
       this.sentFlashTimer = -1;
     }
     this.voiceStage = stage;
-    if (stage === 'sent' || stage === 'queued') {
-      this.sentFlashTimer = setTimeout((): void => {
-        this.sentFlashTimer = -1;
-        this.voiceStage = this.voiceListening ? 'listening' :
-          (this.running && this.localRunActive ? 'running' : 'idle');
-        this.updateVoiceEntryUi();
-      }, SENT_FLASH_MS);
-    }
     this.updateVoiceEntryUi();
   }
 
   private voiceStageLabel(): string {
     if (this.voiceStage === 'listening') {
-      return '正在聆听 · 再点一次结束并发送';
-    }
-    if (this.voiceStage === 'sent') {
-      return '发送成功';
-    }
-    if (this.voiceStage === 'queued') {
-      return '插队成功';
+      return '正在聆听 · 说完自动追加 / 点按结束';
     }
     if (this.voiceStage === 'running') {
-      return '执行中 · 再点语音按钮可插队';
+      return '执行中 · 语音自动追加';
     }
-    return '待命 · 点一次开始聆听';
+    if (this.isTaskExecuting()) {
+      return '执行中 · 点闪控球语音追加';
+    }
+    return '待命 · 点闪控球开始';
   }
 
   private voiceStageColor(): string {
     if (this.voiceStage === 'listening') {
       return '#D93025';
     }
-    if (this.voiceStage === 'sent' || this.voiceStage === 'queued') {
-      return '#1F9D55';
-    }
-    if (this.voiceStage === 'running') {
+    if (this.voiceStage === 'running' || this.isTaskExecuting()) {
       return '#3B9CFF';
     }
     return '#2F6BFF';
   }
 
   private voiceStageFill(): string {
-    if (this.voiceStage === 'sent' || this.voiceStage === 'queued') {
-      return '#E7F6EE';
-    }
     if (this.voiceStage === 'running') {
+      return '#EAF4FF';
+    }
+    if (this.isTaskExecuting()) {
       return '#EAF4FF';
     }
     if (this.voiceStage === 'listening') {
@@ -2188,52 +2500,29 @@ struct Index {
   }
 
   private updateVoiceEntryUi(): void {
-    const stage = this.voiceStage;
+    const stage = (this.voiceStage !== 'listening' && this.isTaskExecuting()) ? 'running' : this.voiceStage;
     const ball = this.ball;
     if (ball !== null && this.ballEnabled) {
       let detail = '点击开始';
       if (stage === 'listening') {
-        detail = this.voiceLiveText.length > 0 ? this.voiceLiveText : '再点一次结束并发送';
-      } else if (stage === 'sent') {
-        detail = '任务已提交';
-      } else if (stage === 'queued') {
-        detail = '已并入当前任务';
+        detail = this.voiceLiveText.length > 0 ? this.voiceLiveText : '正在聆听…';
       } else if (stage === 'running') {
-        detail = this.voiceRunDetail.length > 0 ? this.voiceRunDetail : '再点可语音插队';
+        detail = this.voiceLiveText.length > 0 ? this.voiceLiveText :
+          (this.voiceRunDetail.length > 0 ? this.voiceRunDetail : '执行中 · 语音自动追加');
       }
-      ball.update(stage, detail).catch((_e: Object): void => {
-      });
+      // Always pass 'running' color mode to FlashBall so label stays 执行中.
+      ball.update(stage, detail).catch((_e: Object): void => {});
     }
-    const pip = this.voicePip;
-    if (pip !== null && this.voicePipEnabled) {
-      pip.setListening(this.voiceListening);
-      let title = '语音输入';
-      let status = '点击画中画麦克风开始';
-      let transcript = '';
-      if (stage === 'listening') {
-        title = '语音输入 · 正在聆听';
-        status = '再点一次结束并发送';
-        transcript = this.voiceLiveText;
-      } else if (stage === 'sent') {
-        title = '发送成功';
-        status = '任务已提交，即将执行';
-      } else if (stage === 'queued') {
-        title = '插队成功';
-        status = '已并入当前任务，下一轮生效';
-      } else if (stage === 'running') {
-        title = '执行中';
-        status = '点麦克风可语音插队';
-        transcript = this.pipStatus;
-        if (this.pipActions.length > 0) {
-          transcript = `${transcript}\n${this.pipActions[this.pipActions.length - 1]}`;
-        }
-      } else {
-        if (this.voiceStatusText.length > 0) {
-          status = this.voiceStatusText;
-        }
-        transcript = this.voiceFinalText;
-      }
-      pip.update(new VoicePipState(title, status, transcript, stage));
+  }
+
+  private syncMicPriorityForSpeech(): void {
+    const shouldPause = this.voiceListening && this.relaySession.isRunning();
+    if (shouldPause && !this.micPausedForSpeech) {
+      this.relaySession.setMicPaused(true);
+      this.micPausedForSpeech = true;
+    } else if (!shouldPause && this.micPausedForSpeech) {
+      this.relaySession.setMicPaused(false);
+      this.micPausedForSpeech = false;
     }
   }
 
@@ -2261,7 +2550,7 @@ struct Index {
     }
     this.voiceToggleBusy = true;
     try {
-      this.voiceBase = this.taskText;
+      this.voiceBase = this.isTaskExecuting() ? '' : this.taskText;
       this.voiceLiveText = '';
       this.voiceStatusText = '正在准备语音识别';
       this.updateVoiceEntryUi();
@@ -2286,9 +2575,31 @@ struct Index {
   }
 
   private releaseVoiceKeepAliveIfIdle(): void {
-    if (!this.ballEnabled && !this.voicePipEnabled && !this.running && !this.lanEnabled) {
+    if (!this.ballEnabled && !this.pipManualEnabled && !this.pipOverlay.isActive() && !this.running && !this.lanEnabled) {
       this.stopKeepAlive().catch((_e: Object): void => {
       });
+    }
+  }
+
+  private async togglePipTextOverlay(): Promise<void> {
+    if (this.pipOverlay.isActive()) {
+      this.pipManualEnabled = false;
+      await this.pipOverlay.stop();
+      this.releaseVoiceKeepAliveIfIdle();
+      return;
+    }
+    const ctx = this.abilityContext;
+    if (ctx === null) {
+      return;
+    }
+    this.pipSpeechText = '';
+    const ok = await this.pipOverlay.start(ctx, this.pipXController, new PipProgress('Skydive', '待命', [], '', '', ''));
+    if (!ok) {
+      this.log.error(`文字画中画开启失败：${this.pipOverlay.lastError}`);
+    } else {
+      this.pipManualEnabled = true;
+      this.log.info('文字画中画已开启（显示 Skydive 说的话）');
+      await this.startKeepAlive();
     }
   }
 
@@ -2346,70 +2657,6 @@ struct Index {
       this.log.error(`闪控球：${this.ballError}`);
     } finally {
       this.ballBusy = false;
-    }
-  }
-
-  private onVoicePipClosed(): void {
-    this.voicePipEnabled = false;
-    if (this.speech !== null && this.speech.isListening()) {
-      this.speech.cancel();
-    }
-    this.log.info('画中画语音窗口已关闭');
-    this.releaseVoiceKeepAliveIfIdle();
-  }
-
-  private async toggleVoicePip(): Promise<void> {
-    if (this.voicePipBusy) {
-      return;
-    }
-    this.voicePipBusy = true;
-    this.voicePipError = '';
-    try {
-      const voicePip = this.voicePip;
-      const ctx = this.abilityContext;
-      const speech = this.speech;
-      if (voicePip === null || ctx === null || speech === null) {
-        throw new Error('应用上下文或语音模块不可用');
-      }
-      if (this.voicePipEnabled) {
-        if (speech.isListening()) {
-          speech.cancel();
-        }
-        await voicePip.stop();
-        this.voicePipEnabled = false;
-        this.log.info('画中画语音已关闭');
-        this.releaseVoiceKeepAliveIfIdle();
-        return;
-      }
-      if (this.pipOverlay.isActive()) {
-        throw new Error('任务画中画正在运行，请先停止任务再开启画中画语音');
-      }
-      const granted = await speech.ensurePermission(ctx);
-      if (!granted) {
-        throw new Error('未授予麦克风权限，请在系统权限中允许后重试');
-      }
-      const ok = await voicePip.start(ctx, this.voicePipXController,
-        new VoicePipState('语音输入', '点击画中画麦克风开始', '', 'idle'),
-        (): void => {
-          this.onVoiceEntryToggle('pip');
-        },
-        (): void => {
-          this.onVoicePipClosed();
-        });
-      if (!ok) {
-        throw new Error(voicePip.lastError.length > 0 ? voicePip.lastError : '画中画语音启动失败');
-      }
-      this.voicePipEnabled = true;
-      voicePip.setListening(speech.isListening());
-      this.log.info('画中画语音已开启（点一次开始，再点一次结束并发送；执行中再点为插队）');
-      const kept = await this.startKeepAlive();
-      this.log.debug(`语音模式后台保活 · ${kept ? '已开启' : '未开启'}`);
-      this.updateVoiceEntryUi();
-    } catch (e) {
-      this.voicePipError = (e as Error).message;
-      this.log.error(`画中画语音：${this.voicePipError}`);
-    } finally {
-      this.voicePipBusy = false;
     }
   }
 
@@ -2483,9 +2730,6 @@ struct Index {
     }
     if (this.ballEnabled) {
       parts.push('闪控球');
-    }
-    if (this.voicePipEnabled) {
-      parts.push('画中画语音');
     }
     return parts.join(' · ');
   }
@@ -2749,6 +2993,67 @@ struct Index {
           .cardStyle()
 
           Column() {
+            this.settingsSectionTitle('后端模式')
+            Row({ space: 8 }) {
+              Button('本机 DeepSeek')
+                .layoutWeight(1)
+                .height(34)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .enabled(!this.running)
+                .backgroundColor(this.backendMode === 'deepseek' ? '#3566F6' : '#EEF4FF')
+                .fontColor(this.backendMode === 'deepseek' ? '#FFFFFF' : '#2856DD')
+                .borderRadius(17)
+                .onClick(() => {
+                  this.setBackendMode('deepseek');
+                })
+              Button('中转站 Skydive')
+                .layoutWeight(1)
+                .height(34)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .enabled(!this.running)
+                .backgroundColor(this.backendMode === 'relay' ? '#3566F6' : '#EEF4FF')
+                .fontColor(this.backendMode === 'relay' ? '#FFFFFF' : '#2856DD')
+                .borderRadius(17)
+                .onClick(() => {
+                  this.setBackendMode('relay');
+                })
+            }
+            .width('100%')
+            if (this.backendMode === 'relay') {
+              Text('中转站 Skydive（7maoo 托管）：WebRTC 实时画面 + 音频，电脑端命令映射到手机触屏，¥0.07/分钟，停止或断连即停计费。')
+                .fontSize(10)
+                .fontColor('#717B91')
+                .margin({ top: 6 })
+                .width('100%')
+              Text('中转站 API Key')
+                .fontSize(12)
+                .fontColor('#3B4A63')
+                .margin({ top: 6 })
+              TextInput({ text: this.relayKey, placeholder: '7maoo skydive 密钥' })
+                .type(InputType.Normal)
+                .height(40)
+                .enabled(!this.running)
+                .onChange((value: string) => {
+                  this.relayKey = value;
+                })
+              Text('中转站地址')
+                .fontSize(12)
+                .fontColor('#3B4A63')
+                .margin({ top: 6 })
+              TextInput({ text: this.relayEndpoint, placeholder: 'https://api.7maoo.com' })
+                .type(InputType.Normal)
+                .height(40)
+                .enabled(!this.running)
+                .onChange((value: string) => {
+                  this.relayEndpoint = value;
+                })
+            }
+          }
+          .cardStyle()
+
+          Column() {
             this.settingsSectionTitle('DeepSeek API Key')
             TextInput({ text: this.apiKey, placeholder: 'sk-...' })
               .type(InputType.Normal)
@@ -2803,6 +3108,119 @@ struct Index {
               .fontColor('#8A8F99')
               .margin({ top: 4 })
               .width('100%')
+            Row({ space: 8 }) {
+              Text('动作执行后延时')
+                .fontSize(12)
+                .fontColor('#3B4A63')
+              Blank()
+              Button('-100')
+                .height(32)
+                .fontSize(12)
+                .backgroundColor('#EEF1F6')
+                .fontColor('#2856DD')
+                .enabled(!this.running)
+                .onClick(() => {
+                  this.stepActionDelay(-100);
+                })
+              TextInput({ text: this.actionDelayInput, placeholder: '200' })
+                .type(InputType.Number)
+                .width(72)
+                .height(34)
+                .fontSize(13)
+                .textAlign(TextAlign.Center)
+                .enabled(!this.running)
+                .onChange((value: string) => {
+                  this.actionDelayInput = value;
+                })
+              Button('+100')
+                .height(32)
+                .fontSize(12)
+                .backgroundColor('#EEF1F6')
+                .fontColor('#2856DD')
+                .enabled(!this.running)
+                .onClick(() => {
+                  this.stepActionDelay(100);
+                })
+            }
+            .margin({ top: 10 })
+            .width('100%')
+            Text(`当前 ${this.settings.actionDelayMs} ms（默认 200 ms，单位 1 ms，可调 0–10000；每次点击/滑动/按键执行完成后等待该时长再截屏，wait 至少等待 max(150, 该值)）。`)
+              .fontSize(11)
+              .fontColor('#8A8F99')
+              .margin({ top: 4 })
+              .width('100%')
+            Row({ space: 8 }) {
+              Text('控件树（精简）')
+                .fontSize(12)
+                .fontColor('#3B4A63')
+              Text(this.uiTreeEnabled ? '按需获取' : '已关闭')
+                .fontSize(11)
+                .fontColor('#8A8F99')
+              Blank()
+              Button(this.uiTreeEnabled ? '关闭' : '开启')
+                .height(32)
+                .fontSize(12)
+                .backgroundColor(this.uiTreeEnabled ? '#EEF1F6' : '#2F6BFF')
+                .fontColor(this.uiTreeEnabled ? '#2856DD' : '#FFFFFF')
+                .enabled(!this.running)
+                .onClick(() => {
+                  this.toggleUiTree();
+                })
+            }
+            .margin({ top: 10 })
+            .width('100%')
+            Text('开启后不每轮拉取；仅当模型返回 {"action":"ui_tree"} 时，下一轮截屏后附带精简控件树（类型、可见文字、中心坐标，与模型截图同一像素空间；密码类文本脱敏、数字内部 id 已过滤），用于看图难以定位的小控件；树内容按不可信 UI 数据处理。日志记录每次获取耗时。')
+              .fontSize(11)
+              .fontColor('#8A8F99')
+              .margin({ top: 4 })
+              .width('100%')
+            Row({ space: 6 }) {
+              Text('Skydive 思考深度')
+                .fontSize(12)
+                .fontColor('#3B4A63')
+              Blank()
+              ForEach(THINKING_OPTIONS, (opt: EffortOption) => {
+                Button(opt.label)
+                  .height(30)
+                  .fontSize(12)
+                  .padding({ left: 10, right: 10 })
+                  .backgroundColor(this.thinkingEffort === opt.value ? '#3566F6' : '#EEF1F6')
+                  .fontColor(this.thinkingEffort === opt.value ? '#FFFFFF' : '#2856DD')
+                  .enabled(!this.running)
+                  .onClick(() => {
+                    this.setThinkingEffort(opt.value);
+                  })
+              }, (opt: EffortOption) => opt.value)
+            }
+            .margin({ top: 10 })
+            .width('100%')
+            Text(`当前 ${this.thinkingLabel(this.settings.thinkingEffort)}：关闭为快速非思考模式；低/高/最大对应 DeepSeek reasoning_effort low/high/max，思考会增加延迟与输出 token。`)
+              .fontSize(11)
+              .fontColor('#8A8F99')
+              .margin({ top: 4 })
+              .width('100%')
+            Row({ space: 8 }) {
+              Text('联网工具（web_search / web_fetch）')
+                .fontSize(12)
+                .fontColor('#3B4A63')
+              Blank()
+              Button(this.webToolsEnabled ? '关闭' : '开启')
+                .height(32)
+                .fontSize(12)
+                .backgroundColor(this.webToolsEnabled ? '#EEF1F6' : '#2F6BFF')
+                .fontColor(this.webToolsEnabled ? '#2856DD' : '#FFFFFF')
+                .enabled(!this.running)
+                .onClick(() => {
+                  this.toggleWebTools();
+                })
+            }
+            .margin({ top: 10 })
+            .width('100%')
+            Text('开启后 Skydive 可返回 {"action":"web_search","query":"…"} 或 {"action":"web_fetch","url":"…"}，应用调用 DeepSeek 官方 Search/Fetch API 并把结果作为下一轮 web_result；仅按需使用，不操作手机。')
+              .fontSize(11)
+              .fontColor('#8A8F99')
+              .margin({ top: 4 })
+              .width('100%')
             Row({ space: 10 }) {
               Button('保存设置')
                 .layoutWeight(1)
@@ -2822,6 +3240,46 @@ struct Index {
             }
             .margin({ top: 10 })
             .width('100%')
+          }
+          .cardStyle()
+
+          Column() {
+            Row() {
+              this.settingsSectionTitle('系统提示词（可编辑）')
+              Blank()
+              Text('恢复默认')
+                .fontSize(12)
+                .fontColor('#2F6BFF')
+                .padding({ left: 8, top: 4, bottom: 4 })
+                .onClick(() => {
+                  if (!this.running) {
+                    this.resetPromptToDefault();
+                  }
+                })
+            }
+            .width('100%')
+            TextArea({ text: this.promptText, placeholder: '系统提示词' })
+              .height(220)
+              .fontSize(11)
+              .backgroundColor('#F7F9FC')
+              .borderRadius(12)
+              .enabled(!this.running)
+              .onChange((value: string) => {
+                this.promptText = value;
+              })
+            Text('自动模式发送给模型的 system 提示词（GUIDE_PROMPT 与局部放大提示仍由程序按需追加）。修改后点「保存提示词」或直接发送任务生效，保存在本机设置中。')
+              .fontSize(11)
+              .fontColor('#8A8F99')
+              .margin({ top: 6 })
+              .width('100%')
+            Button('保存提示词')
+              .width('100%')
+              .height(36)
+              .margin({ top: 10 })
+              .enabled(!this.running)
+              .onClick(() => {
+                this.savePrompt();
+              })
           }
           .cardStyle()
 
@@ -3161,7 +3619,7 @@ struct Index {
                 .fontWeight(FontWeight.Bold)
                 .fontColor('#1C2335')
                 .textAlign(TextAlign.Center)
-              Text('输入任务后点「发送」，或点闪控球/画中画语音：再点一次结束并自动发送；执行中再次语音只插队到当前会话')
+              Text('输入任务后点「发送」，或用闪控球语音输入；首轮点第二次结束发送，任务执行中语音说完停顿会自动追加（闪控球标注执行中），Skydive 的文字回复显示在画中画')
                 .fontSize(12)
                 .fontColor('#717B91')
                 .textAlign(TextAlign.Center)
@@ -3214,7 +3672,76 @@ struct Index {
         .width('100%')
         .margin({ bottom: 8 })
 
-        TextArea({ text: this.taskText, placeholder: '输入任务，或点语音按钮说话（回填后自动发送）' })
+        Row({ space: 8 }) {
+          Text('后端')
+            .fontSize(12)
+            .fontColor('#3B4A63')
+          Button('DeepSeek')
+            .layoutWeight(1)
+            .height(30)
+            .fontSize(12)
+            .enabled(!this.running)
+            .backgroundColor(this.backendMode === 'deepseek' ? '#3566F6' : '#EEF4FF')
+            .fontColor(this.backendMode === 'deepseek' ? '#FFFFFF' : '#2856DD')
+            .borderRadius(15)
+            .onClick(() => {
+              this.setBackendMode('deepseek');
+            })
+          Button('中转站')
+            .layoutWeight(1)
+            .height(30)
+            .fontSize(12)
+            .enabled(!this.running)
+            .backgroundColor(this.backendMode === 'relay' ? '#3566F6' : '#EEF4FF')
+            .fontColor(this.backendMode === 'relay' ? '#FFFFFF' : '#2856DD')
+            .borderRadius(15)
+            .onClick(() => {
+              this.setBackendMode('relay');
+            })
+        }
+        .width('100%')
+        .margin({ bottom: 8 })
+
+        Row({ space: 8 }) {
+          Text('模式')
+            .fontSize(12)
+            .fontColor('#3B4A63')
+          Button('Skydive')
+            .layoutWeight(1)
+            .height(34)
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .enabled(!this.running)
+            .backgroundColor(this.agentMode === 'skydive' ? '#3566F6' : '#EEF4FF')
+            .fontColor(this.agentMode === 'skydive' ? '#FFFFFF' : '#2856DD')
+            .borderRadius(17)
+            .onClick(() => {
+              this.setAgentMode('skydive');
+            })
+          Button('DSH')
+            .layoutWeight(1)
+            .height(34)
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .enabled(!this.running)
+            .backgroundColor(this.agentMode === 'dsh' ? '#3566F6' : '#EEF4FF')
+            .fontColor(this.agentMode === 'dsh' ? '#FFFFFF' : '#2856DD')
+            .borderRadius(17)
+            .onClick(() => {
+              this.setAgentMode('dsh');
+            })
+        }
+        .width('100%')
+        .margin({ bottom: 8 })
+        if (this.agentMode === 'dsh') {
+          Text('DSH 模式：不截图、不操作手机；由随包内嵌的 dsh-Go 引擎（Node + DSH web）在工作区中执行任务，使用思考深度、内置 web_search / web_fetch 与 bash / 文件工具，首次运行会解压运行时（约 1 分钟）。')
+            .fontSize(10)
+            .fontColor('#717B91')
+            .margin({ bottom: 6 })
+            .width('100%')
+        }
+
+        TextArea({ text: this.taskText, placeholder: this.isTaskExecuting() ? '执行中 · 直接用闪控球语音追加' : '输入任务，或点闪控球说话' })
           .height(62)
           .fontSize(15)
           .backgroundColor('#F7F9FC')
@@ -3236,16 +3763,15 @@ struct Index {
             .onClick(() => {
               this.toggleBall();
             })
-          Button(this.voicePipBusy ? '处理中…' : (this.voicePipEnabled ? '关闭画中画语音' : '开启画中画语音'))
+          Button(this.pipOverlay.isActive() ? '关闭文字画中画' : '开启文字画中画')
             .layoutWeight(1)
             .height(36)
             .fontSize(12)
-            .enabled(!this.voicePipBusy)
-            .backgroundColor(this.voicePipEnabled ? '#FFF2F2' : '#EEF4FF')
-            .fontColor(this.voicePipEnabled ? '#C3444D' : '#2856DD')
+            .backgroundColor(this.pipOverlay.isActive() ? '#FFF2F2' : '#EEF4FF')
+            .fontColor(this.pipOverlay.isActive() ? '#C3444D' : '#2856DD')
             .borderRadius(18)
             .onClick(() => {
-              this.toggleVoicePip();
+              this.togglePipTextOverlay().catch((_e: Object): void => {});
             })
         }
         .width('100%')
@@ -3283,13 +3809,6 @@ struct Index {
             .fontSize(10)
             .fontColor('#D93025')
             .margin({ top: 6 })
-            .width('100%')
-        }
-        if (this.voicePipError.length > 0) {
-          Text(`画中画语音：${this.voicePipError}`)
-            .fontSize(10)
-            .fontColor('#D93025')
-            .margin({ top: 4 })
             .width('100%')
         }
       }
@@ -3341,7 +3860,6 @@ struct Index {
         .height(2)
         .opacity(0.01)
         .position({ x: 0, y: 0 })
-      XComponent({ id: 'voicePipSurface', type: XComponentType.SURFACE, controller: this.voicePipXController })
         .width(2)
         .height(2)
         .opacity(0.01)

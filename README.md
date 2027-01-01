@@ -11,6 +11,10 @@
 - **操作过程可见**：任务运行时挂 **系统画中画（PiP）** 小窗（请求系统**小窗尺寸** `defaultWindowSizeType=1` 并使用紧凑布局）实时显示当前**行动轨迹**（当前步骤 + 最近动作 ✓/✗），任务结束后显示**最终输出**约 12 秒再自动关闭（`util/PipOverlay.ets`），同时申请长时任务并退到后台执行；点击画中画或通知可回到应用停止任务。
 - **局域网服务（电脑与手机共用同一对话）**：保留 HTTPS 48231、自签名证书、同源 `mobile.html`、`/api/state`、`/api/command`、`request_id` 去重、Host/Origin/私网校验协议；`LanHub` 改为代理手机端共享会话（`SessionBridge`）：网页与 app 看到并编辑**同一条当前对话**，网页 `append/correct` 在任务运行中直接作为下一轮补充/纠偏并入同一循环（不暂停、不取消、不切换控制方），完成后再次发送则在同一会话上下文继续；历史对话可查看完整消息与**按轮次折叠的行动轨迹**，点「打开对话」直接无缝切换（不再「载入并暂停」）；未来可接入语音或小艺开放平台（已支持 Want 参数触发）。
 - **完整行动轨迹**：每轮模型决策/工具调用生成结构化 `TrajectoryTurn`（轮次、类型、动作、成功/失败、耗时、详情、时间），写入运行日志 `[轨迹]` 行（落盘，不保存图片/截图）并随会话持久化到 `sessions.json`；app 聊天轨迹卡默认折叠（显示总轮数与最新一轮，点击展开全部）并在 PiP 显示最近几条；网页每条消息/历史记录内的轨迹按**每一轮一个可折叠 `<details>`** 渲染（默认折叠、摘要显示轮次+动作+成功/失败+耗时，点击展开详情）。
+- **精简控件树观察（手动开关 · 按需获取）**：真机实测 `uitest dumpLayout` 单次约 1.2 s（输出 104 KB，另加 `file recv` 55 ms），远超 50 ms 目标，因此**不再每轮附带**：仅当模型判断“只看截图难以定位控件或文字”时返回 `{"action":"ui_tree"}`，下一轮截屏后才 `dumpLayout` 并附带精简编号树（类型、可见文字、中心坐标与标志，≤48 节点、≤6000 字符；坐标映射到模型截图像素空间、密码类文本脱敏、纯数字内部 id 噪声过滤、跳过不可见/装饰/本应用浮层节点）。设置页提供手动开关（默认开启=按需获取，可关闭）；日志记录每次获取耗时。树文本作为不可信 UI 数据，截图始终为准；参考 ChatGPT macOS CUA 与 skydive/Freefall 的“编号树 + 截图”设计。
+- **两套后端模式（本机 DeepSeek / 中转站 Skydive）**：输入框上方与设置页可切换。**本机 DeepSeek** 即原有的 Skydive 截屏→DeepSeek Flash→HDC 执行循环（`Skydive`）与内嵌 dsh-Go 后台引擎（`DSH`）；**中转站 Skydive** 接入 7maoo 托管实时会话（`https://api.7maoo.com`，断连即停），已切换为 **`@ohos/webrtc@1.0.5` 原生 WebRTC + `getDisplayMedia` 原生屏幕采集 + H.264/Opus 编码 + 原生 DCEP DataChannel**（不再使用 ArkWeb canvas 或 HDC 截图泵），接收 `computer.*` 命令并映射为手机触屏动作执行、回执与轨迹，**已在真机跑通端到端调用**。无需声明受限的 `CAPTURE_SCREEN`（走系统录屏弹窗授权），Offer 中 `client_action_freshness` 须保持 `true`。实现与踩坑记录见 [`docs/hosted-skydive-handoff.md`](docs/hosted-skydive-handoff.md)。
+- **思考深度与联网工具（Skydive 模式）**：设置页可选思考深度（关/低/高/最大 → `thinking: disabled` 或 `reasoning_effort: low/high/max`，开启思考时 `max_tokens 8192`）与联网工具开关（默认开）；模型可返回 `{"action":"web_search","query":"…"}` / `{"action":"web_fetch","url":"https://…"}`，应用调用 DeepSeek Search / Fetch REST API 并把结果作为下一轮 `observation.web_result` 回灌（不操作手机，网页内容作为不可信数据）。
+- **DSH 模式（随包内嵌 dsh-Go 引擎）**：输入框上方可切换 `Skydive / DSH`。DSH 模式把 **dsh-Go 的引擎与运行时直接打进本 HAP**（`libnode.so`、`libdsh_host.so`、`libdsh_flock.so`、`libdsh_require_builtin.so`、`libdsh_image_codec.so`、`libsqlite3.so` 与 `rawfile/dsh-runtime/runtime.zip`，约 157 MB 运行时资产），首次使用解压校验到应用沙箱后由 `libdsh_host.so` 在进程内启动 Node + DSH web（仅回环随机端口 + 启动 token 鉴权），不依赖外部 dsh-Go 应用、不截图也不操作手机；应用通过 `/api/session/create`、`/api/session/selectModel`（沿用思考深度）、`/api/session/prompt`（补充用 `steer` 注入）与 `/api/remote.mux` 的 `session/follow` 流驱动后台任务，把工具调用/结果/回复写入 Skydive 行动轨迹与 PiP，最终文本回到聊天界面；`$events` 的审批请求自动允许一次、提问请求自动拒绝并提示模型自行决策；引擎会话 ID 按聊天会话持久化，同一对话续写保留上下文。DSH 引擎内含 bash/文件工具与内置 web_search/web_fetch（使用同一个 DeepSeek API Key，启动时写入引擎凭证存储）。
 - **语音输入（闪控球 + 画中画两种入口）**：离线中文语音识别（CoreSpeechKit 短语音）+ AudioCapturer 16 kHz 采集；点一次开始、再点一次结束，识别结果回填任务框并**自动发送**；入口先变绿标注「发送成功」约 3 秒，随后变浅蓝标注「执行中」；执行中再次语音输入只作为**插队**并入当前运行会话任务（下一轮生效），不会新开任务或会话。
 
 ## 界面与自动化设置
@@ -23,9 +27,15 @@
 | 会话与上下文 | 每次「开始新会话」新建独立上下文（清空输入框与任务上下文）；同一会话内再次手动/语音发送会以 `用户补充或回答` 追加到会话任务上下文（运行中则作为插队注入当前循环），会话与消息持久化到 `files/sessions.json`，侧边栏可回看；新会话不会复用旧上下文 |
 | 系统提示词 | 明确要求：遇到仅为了让当前任务继续的常规确认/权限弹窗（允许/始终允许/仅使用期间允许/确定/继续/同意/我知道了/好、隐私或更新提示、是否继续/是否打开/是否安装）时**自动点击确认/允许按钮，无需询问用户**；**外发消息默认自动允许**（聊天回复、短信、邮件、通知、分享已准备的消息等属于任务内容时直接发送，不再用 `ask` 请求发消息许可；仅收件人/内容确实含糊时询问含糊点）；仍对删除、覆写、公开发布、支付、泄露机密等不可逆动作保留 `ask` |
 | 模型 | 默认 `deepseek-flash`、非思考模式、SSE 流式、`json_object`、`max_tokens 6144`、`include_usage`；请求体/消息顺序/流式校验/动作解码严格沿用 `client/src/flash*.rs` |
+| 思考深度 | **设置页 4 档**（`AppSettings.thinkingEffort`，偏好键 `thinkingEffort`，默认 `off`）：关=关闭思考；低/高/最大 → `thinking:{type:'enabled'}` + `reasoning_effort: low/high/max`，`max_tokens` 提升到 8192。Skydive 模式用于 DeepSeek Flash 请求；DSH 模式作为 `session/selectModel.reasoningEffort` 传给内嵌引擎 |
+| 联网工具 | **设置页开关**（`AppSettings.webToolsEnabled`，偏好键 `webToolsEnabled`，默认开）：开启时 Skydive 模式可调用 `web_search` / `web_fetch`（DeepSeek `/v1/tools/search`、`/v1/tools/fetch`，结果裁剪后下一轮回灌）；关闭时动作被安全拒绝并提示不可用。DSH 模式使用引擎内置 web 工具 |
+| DSH 模式 | **设置页/输入框上方模式切换**（`AppSettings.agentMode`，偏好键 `agentMode`，默认 `skydive`；`SessionRecord.mode` 持久化）。DSH 模式不要求 HDC 连接、不截图不操作手机；首次运行解压随包 `dsh-runtime/runtime.zip`（约 1 分钟，显示进度），之后同一进程复用已启动引擎；任务日志/轨迹包含 `DSH · 工具名`、`结果 · 工具名`、`DSH 回复`、`自动批准` 等轮次；引擎会话 ID 保存在 `SessionRecord.dshSessionId` |
 | 阶段轮数 | **默认 512 轮**（`AppSettings.maxTurns`，偏好键 `turnsCap`；旧版强制 64 的值已忽略迁移）；设置页提供 `-16` / 数字输入 / `+16` 调整（范围 1–2048），保存或直接发送任务时生效并持久化 |
+| 执行延时 | **默认 200 ms**（`AppSettings.actionDelayMs`，偏好键 `actionDelayMs`，设置页 `-100` / 数字输入 / `+100`，单位 1 ms，范围 0–10000），每次点击/滑动/按键执行完成后先等待该时长再截下一张图，避免截到过渡动画；`wait` 动作至少等待 `max(150, 该值)` ms |
+| 控件树 | **手动开关 · 按需获取**（`AppSettings.uiTreeEnabled`，偏好键 `uiTreeEnabled`，默认开启；设置页显示「按需获取 / 已关闭」）。默认每轮不 dump；仅模型返回 `{"action":"ui_tree"}` 时下一轮附带精简树并记录 `[控件树] 第 N 步（按需）X/Y 节点 · 字节数 · 耗时 N ms（shell / 拉取 / 解析）`。真机实测 dumpLayout 约 1207 ms + 拉取 55 ms，因此不采用每轮附带；提示词要求仅在截图难以定位控件/文字时才请求。`inspect` 局部放大轮不附带树；获取失败静默回退纯截图 |
+| 系统提示词 | 设置页提供**可编辑文本框**（`AppSettings.systemPrompt`，偏好键 `systemPrompt`），默认载入 `agent/Prompt.ets` 的 `SYSTEM_PROMPT`（已加入过渡/加载画面不要连续按 Back 的约束），可一键「恢复默认」；`GUIDE_PROMPT`（preview）与局部放大提示仍按需追加 |
 | 截屏 | `snapshot_display -f /data/local/tmp/xxx.jpeg` + `hdc file recv`（内嵌宿主自动补官方 `remote -cwd` 参数）；`base64` shell 回传与 `uitest screenCap`（PNG）兜底；自动清理临时文件 |
-| 输入通道 | uitest 优先、uinput 兜底，可切换「自动 / uitest / uinput」；`uitest` 与 `uinput` 两套指令与回执解析均保留 |
+| 输入通道 | uitest 优先、uinput 兜底，可切换「自动 / uitest / uinput」；`uitest` 与 `uinput` 两套指令与回执解析均保留。文本输入不改变 `input_text` 工具声明：非 ASCII（中文）或 >200 字符改用应用 `@kit.BasicServicesKit` 的 `pasteboard` 自写系统剪贴板，再经 HDC 注入 `Ctrl+V`（KEYCODE_CTRL 2072 + KEYCODE_V 2038），回执异常时回退 `KEYCODE_PASTE`(2622) / `uinput` Ctrl+V / 原 `uitest uiInput text`；纯 ASCII 短文本仍走逐字符注入，避免额外剪贴板副作用。日志会输出 `文本粘贴 · 剪贴板+Ctrl+V` 等调试行 |
 | 后台与可见性 | 同时申请 `dataTransfer` + `location` 长时任务（`backgroundModes: ["dataTransfer","location","audioRecording"]`）：实际使用 **粗定位**（运行时申请 `ohos.permission.APPROXIMATELY_LOCATION`，持续定位上报 + 定时单次定位）并持续运行 **模拟下载**（`http.requestInStream` 循环下载丢弃，保持真实网络流量），每 3 分钟 `updateBackgroundRunning` 刷新进度；定位不可用时自动退回 `dataTransfer` + 模拟下载；聆听语音期间临时追加 `audioRecording` 模式。启动系统画中画小窗（`VIDEO_PLAY`，小窗预设、行动轨迹 + 最终输出）实时显示操作过程；自动最小化主界面到后台 |
 | 语音输入 | 闪控球（`@kit.ArkUI` `floatingBall`，需 `ohos.permission.USE_FLOAT_BALL`，由本项目 DevEco 自动签名 profile 的 ACL 授予）与画中画语音窗（`PiPWindow` `VIDEO_CALL` 模板 + 麦克风控件）两种入口；离线 `zh-CN` 短语音识别；点一次开始（红色）、再点一次结束并自动发送（绿色「发送成功」约 3 秒 → 浅蓝色「执行中」）；执行中再次点按仅插队到当前任务，不新开会话 |
 | 局域网服务 | 手机开放 `https://<本机私网IPv4>:48231/`（每次开启生成 RSA2048 自签名证书并显示 SHA-256 指纹）；复用 skydive-flash 的 `mobile.html` 与 `mobile-api.md` 协议（文案改为手机执行）；仅私网/回环来源、Host 必须等于监听 authority、Origin 必须同源；请求体上限 64 KiB；`request_id` 8..96 字节且最近 256 个去重 |
@@ -37,10 +47,12 @@ ohos/
 ├─ AppScope/                         应用级配置与资源
 ├─ build-profile.json5               API 26 工程配置与签名配置
 ├─ entry/
-│  ├─ build-profile.json5            externalNativeOptions（CMake，arm64-v8a）
+│  ├─ build-profile.json5            externalNativeOptions（CMake，arm64-v8a）+ resOptions
+│  ├─ libs/arm64-v8a/                内嵌 dsh-Go 原生库（libdsh_host/libnode/libdsh_flock/libdsh_require_builtin/libdsh_image_codec/libsqlite3，不入库，由 scripts/prepare-dsh-runtime.sh 恢复）
 │  └─ src/main/
-│     ├─ module.json5                权限 INTERNET / GET_NETWORK_INFO / KEEP_BACKGROUND_RUNNING / APPROXIMATELY_LOCATION / MICROPHONE / USE_FLOAT_BALL；backgroundModes dataTransfer + location + audioRecording；singleton
+│     ├─ module.json5                权限 INTERNET / GET_NETWORK_INFO / KEEP_BACKGROUND_RUNNING / APPROXIMATELY_LOCATION / MICROPHONE / USE_FLOAT_BALL；extractNativeLibs/compressNativeLibs=true、libIsolation=false；backgroundModes dataTransfer + location + audioRecording；singleton
 │     ├─ resources/rawfile/mobile.html  复用的 skydive-flash 局域网前端（仅把文案调整为手机执行）
+│     ├─ resources/rawfile/dsh-runtime/runtime.zip  随包 dsh-Go 单归档运行时（75 MB，不入库，由 prepare 脚本恢复）
 │     ├─ ets/
 │     │  ├─ entryability/EntryAbility.ets  读取 Want 参数（skydive_lan / skydive_seconds / skydive_endpoint）
 │     │  ├─ pages/Index.ets          UI：侧边栏（折叠/会话/新建会话/设置）+ 主聊天（消息/轨迹/最终回复/输入框与语音按钮）；会话持久化、局域网历史同步、PiP 轨迹、自动地址检测、自检、后台保活
@@ -51,19 +63,31 @@ ohos/
 │     │  │  └─ LanServer.ets         TLSSocketServer 监听私网 IPv4:48231，/、/api/state、/api/command，request_id 去重
 │     │  ├─ model/Types.ets          手机动作 Cmd / Decision / Receipt
 │     │  ├─ agent/
-│     │  │  ├─ Prompt.ets            HarmonyOS 触屏版系统提示词（手机动作 JSON 契约）
+│     │  │  ├─ Prompt.ets            HarmonyOS 触屏版系统提示词（手机动作 JSON 契约 + ui_tree / web 工具引导）
 │     │  │  ├─ Actions.ets           手机动作解析校验（tap/double_tap/long_press/swipe/press_key/input_text…）
 │     │  │  ├─ Keys.ets              keyCode 映射（back=系统返回 2，backspace=2055）
 │     │  │  ├─ FlashStream.ets       SSE/JSON 流式解析（stream.rs 逐项对齐）
-│     │  │  ├─ FlashClient.ets       DeepSeek 流式客户端（requestInStream）
+│     │  │  ├─ FlashClient.ets       DeepSeek 流式客户端（requestInStream + webSearch/webFetch）
+│     │  │  ├─ WebTools.ets          DeepSeek Search/Fetch 结果裁剪与格式化（纯逻辑）
 │     │  │  ├─ Image.ets / Zoom.ets  RGB 图像、采样、局部放大
 │     │  │  ├─ Fence.ets             Picture 帧数据（不再用于丢弃/围栏否决）
 │     │  │  ├─ RunBook.ets           历史/里程碑/错误反馈（无重放、卡点、暂扣、重规划上限）
-│     │  │  └─ AgentLoop.ets         不打断的截屏→决策→执行→回执循环（含语音插队补充注入）
+│     │  │  ├─ AgentLoop.ets         不打断的截屏→决策→执行→回执循环（含语音插队补充注入）
+│     │  │  └─ DshLoop.ets           DSH 模式：内嵌引擎会话/提示/跟随事件流→轨迹与最终回复
+│     │  ├─ dsh/
+│     │  │  ├─ DshEngine.ets         首次解压校验 runtime.zip、动态加载 libdsh_host.so 启动/轮询内嵌引擎
+│     │  │  ├─ DshClient.ets         回环 HTTP 登录/RPC 信封 + /api/remote.mux WebSocket 多路流
+│     │  │  ├─ DshProtocol.ets       RPC/mux/$events/follow 帧解析与回合状态归并（纯逻辑，宿主机可测）
+│     │  │  ├─ RuntimeCore.ets       运行时清单校验/安装器/日志（移植自 dsh-Go）
+│     │  │  ├─ RuntimeZip.ets        runtime.zip 索引解析
+│     │  │  ├─ OhosRuntimeArchive.ets  从 rawfile 流式解压成员并校验长度/CRC
+│     │  │  ├─ OhosRuntimeStorage.ets  应用沙箱文件存储与落盘
+│     │  │  └─ RuntimePaths.ets      guest/dshHome/workspace/outputs/linux 目录布局
 │     │  ├─ control/
 │     │  │  ├─ HdcSession.ets        内嵌 HDC 会话（tconn/shell/fileRecv/本机 IPv4）
 │     │  │  ├─ HdcText.ets           端点校验、shell 引号、Base64 解码
-│     │  │  ├─ Uitest.ets            uitest uiInput 指令构造与回执解析
+│     │  │  ├─ Uitest.ets            uitest uiInput 指令构造与回执解析（含 dumpLayout 命令）
+│     │  │  ├─ UiTree.ets            dumpLayout JSON 解析/裁剪/坐标映射/脱敏/序列化（纯逻辑）
 │     │  │  ├─ Uinput.ets            uinput -T/-K/-M 指令与回执解析
 │     │  │  ├─ Focus.ets             hidumper 焦点窗口解析
 │     │  │  ├─ ImageTools.ets        Image Kit 解码/缩放/JPEG
@@ -79,14 +103,16 @@ ohos/
 │        └─ third_party/             官方 hdc（源码）+ securec + libusb/lz4 桩
 ├─ docs/                             架构、官方文档依据、真机验收清单
 ├─ native-patches/                   对官方 HDC 源码的最小补丁记录
-├─ scripts/                          build.ps1（构建/可选安装）、host-logic-test.sh
-└─ tests/host/                       Node 宿主机逻辑测试（16 组）
+├─ scripts/                          build.ps1（构建/可选安装）、host-logic-test.sh、prepare-dsh-runtime.sh（从 dsh-Go HAP 提取内嵌运行时资产）
+└─ tests/host/                       Node 宿主机逻辑测试（23 组）
 ```
 
 ## 构建与测试
 
 ```powershell
 cd ohos
+# 首次：从 dsh-Go 的已签名 HAP 提取内嵌运行时资产（约 157 MB，不入库）
+bash scripts/prepare-dsh-runtime.sh <path-to-dsh-go-signed.hap>
 .\scripts\build.ps1
 # 安装到无线调试目标：
 .\scripts\build.ps1 -Install -Target <手机IP>:<无线调试端口>
@@ -103,7 +129,7 @@ bash scripts/host-logic-test.sh
 覆盖：按键映射、手机动作校验与拒绝 Windows 动作、坐标/时长边界、Delete 拦截、脚本/控制字符拦截、
 Base64 解码、端点/引号、回执解析、放大映射、模型尺寸、焦点解析，简化后的不打断 loop（成功、失败反馈、
 格式错误反馈、重复动作照常执行、swipe、wait、取消、preview、瞬态重试、协作式暂停、语音插队补充注入），以及局域网 Hub 状态机
-（start/append/correct/pause/resume/stop/note/restore、409 错误、历史/笔记/回执）、HTTP 传输层/访问校验规则，以及局域网历史对外部/语音会话的镜像同步。
+（start/append/correct/pause/resume/stop/note/restore、409 错误、历史/笔记/回执）、HTTP 传输层/访问校验规则、局域网历史对外部/语音会话的镜像同步、可配置动作延时与可编辑系统提示词传递、文本粘贴路由（非 ASCII/长文本走自建剪贴板+Ctrl+V，纯 ASCII 短文本走 keycode），以及控件树（dumpLayout JSON 裁剪/坐标映射/脱敏/数字 id 过滤/节点上限、按需 `ui_tree` 请求后下一轮附带且默认不 dump、关闭开关时忽略请求且不拉取）、web_search/web_fetch 解码与结果格式化、Skydive 联网流程与思考深度传递、内嵌 DSH 协议（RPC 信封、mux 帧、`$events` 宿主事件、`session/follow` 快照/增量事件/流式文本归并与 turn/end 处理）。
 
 ## 手机动作 → 设备指令映射
 
@@ -114,7 +140,8 @@ Base64 解码、端点/引号、回执解析、放大映射、模型尺寸、焦
 | `{"action":"long_press","x":x,"y":y}` | `uitest uiInput longClick x y` | `uinput -T -d x y -i 650 -u x y` |
 | `{"action":"swipe","from_x":..,"from_y":..,"to_x":..,"to_y":..,"duration_ms":..}` | `uitest uiInput swipe x1 y1 x2 y2 <速度>` | `uinput -T -m x1 y1 x2 y2 -k 0 <ms>` |
 | `{"action":"press_key","key":"back"}` | `uitest uiInput keyEvent <keyCode>` | `uinput -K -d <keyCode> -i 60 -u <keyCode>` |
-| `{"action":"input_text","text":"..."}` | `uitest uiInput text '<文字>'` | `uinput -K -t '<ASCII>'`（仅 ASCII ≤2000） |
+| `{"action":"input_text","text":"..."}` | 纯 ASCII ≤200 字符：`uitest uiInput text '<文字>'`（逐字符按键注入）；**非 ASCII 或长文本：应用内经 Pasteboard API 写入系统剪贴板 + `uitest uiInput keyEvent 2072 2038`（Ctrl+V），回执失败时依次回退 PASTE 键 2622 / `uinput` Ctrl+V 组合** | `uinput -K -t '<ASCII>'`（仅 ASCII ≤2000）；非 ASCII 在 uinput 通道下也走上述剪贴板粘贴路径 |
+| `{"action":"ui_tree"}` | 本地处理：请求下一轮附带精简控件树（仅开关开启时有效；提示词要求只在截图难以定位控件/文字时使用） | 同左 |
 | `inspect` / `progress` / `wait` / `ask` / `finish` | 本地处理（局部放大 / 记录 / 稍后重截屏 / 提问 / 结束） | 同左 |
 
 坐标：截屏缩放到短边 720 px 的模型空间（实测 1224×2776 → 720×1634），执行前按 `round(模型坐标 × 物理边长 / 模型边长)` 映射并夹取到 `[1, 边长-1]`。
@@ -185,6 +212,9 @@ Base64 解码、端点/引号、回执解析、放大映射、模型尺寸、焦
 - 手机无线调试端口无公开系统 API，需手动补全；首次连接需在系统弹窗点“信任/始终信任”。
 - 执行期间请保持屏幕解锁常亮（建议临时延长自动锁屏时间），锁屏后自动化无法解锁继续。
 - 文本输入按手机单行约束拒绝换行/制表符/控制字符（可修复错误），其余长度（3000 字）、脚本/命令前缀拦截与 skydive `guard::check_input` 一致。
+- **链路延迟基线（真机 1224×2776 实测）**：`snapshot_display` 全分辨率约 790 ms/帧（JPEG 134 KB），指定 `-w 720 -h 1634` 约 640 ms/帧（59 KB）；`file recv` 约 55 ms；`uitest dumpLayout` 约 1207 ms（104 KB）。每步还包含模型首字与决策耗时（`AgentLoop` 通过 `[计时]` 落盘），因此单步端到端通常在秒级；后续优化方向为直接用 `snapshot_display -w 720 -h 1634` 减少截屏与编码开销、截图与模型请求流水线化。
+- DSH 模式：首次使用需解压校验约 75 MB 的 `runtime.zip`（约 1 分钟，期间请保持应用在前台或后台保活生效）；一个应用进程只能启动一次 Node 引擎（引擎异常退出后需重开应用）；引擎只监听 `127.0.0.1` 随机端口并强制启动 token 鉴权，不对外暴露；引擎内置 `mcp__phone__*` 手机工具在 Skydive 内未接通原生手机桥，AGENTS.md 已指示模型不要调用；DSH 模式暂不支持暂停（可停止），补充以 `steer` 注入当前回合；`thinkingEffort` 通过 `session/selectModel.reasoningEffort` 传递（引擎不支持时退回默认思考深度）。
+- 内嵌 dsh-Go 运行时资产（原生库与 `runtime.zip`）**不纳入 git**，需用 `scripts/prepare-dsh-runtime.sh` 从 dsh-Go 的已签名 HAP 恢复；因此构建出的 HAP 约 110 MB（安装后解压约 190 MB+ 运行时文件）。dsh-Go 主体以 **AGPL-3.0** 发布，若对外分发内嵌了其运行时的 HAP，请自行评估并履行 AGPL-3.0 的源码提供等义务（见 `THIRD-PARTY-NOTICES.md`）。
 
 ## 许可与来源
 
@@ -195,4 +225,5 @@ Base64 解码、端点/引号、回执解析、放大映射、模型尺寸、焦
 - `entry/src/main/cpp/third_party/hdc`：OpenHarmony `developtools_hdc`（Apache-2.0，commit `fb114f4e`），补丁见 `native-patches/hdc-ohos-embed.patch`，许可文件见该目录 `LICENSE`。
 - `entry/src/main/cpp/third_party/securec`：OpenHarmony `third_party_bounds_checking_function`（MulanPSL-2.0），许可文件见该目录 `LICENSE`。
 - Agent loop 与提示词结构、局域网网页 `mobile.html` 参考/移植自上游 skydive-flash 及其基础 Freefall v0.13.1（MIT，Copyright (c) 2026 Ivan Malison）。
+- **内嵌 DSH 引擎**：`entry/libs/arm64-v8a/` 下的 `libdsh_host.so`、`libnode.so`、`libdsh_flock.so`、`libdsh_require_builtin.so`、`libdsh_image_codec.so`、`libsqlite3.so` 与 `entry/src/main/resources/rawfile/dsh-runtime/runtime.zip` 来自 **dsh-Go**（https://github.com/ccch1mneyyy/dsh-Go，HarmonyOS 版 v2.3.0，AGPL-3.0）；`entry/src/main/ets/dsh/RuntimeCore.ets`、`RuntimeZip.ets`、`OhosRuntimeArchive.ets`、`OhosRuntimeStorage.ets`、`RuntimePaths.ets` 移植/裁剪自 dsh-Go 的 `app/ohos/entry/src/main/ets/runtime/`（AGPL-3.0）。上述资产不在本仓库内分发，由 `scripts/prepare-dsh-runtime.sh` 从 dsh-Go 的 HAP 恢复；如对外分发含这些文件的 HAP，需遵守 AGPL-3.0。
 - 鸿蒙官方文档依据见 [`docs/harmonyos-official-references.md`](docs/harmonyos-official-references.md)。
